@@ -78,14 +78,14 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    match that photo uniquely. If the image lacks a usable camera timestamp,
    send the reviewed camera capture time as `camera_capture_utc`. The phone
    timestamp stays separate and does not drive matching or calculations.
-3. AWIM loads the calibration JSON configured by `AWIM_CAPTURE_CALIBRATION`,
+3. AWIM loads the bundled [Sony a7 III / Sony 20 mm calibration](../calibrations/sony-a7-iii-20mm.json),
    runs the existing tagger, and returns `photoId`, `basename`, and
    `awimTag`. It saves the actual matched stem in `CamFilenames`.
    Finalization accepts PNG and JPEG up to 100 MiB and uses the image as
    supplied. It does not publish to a public clock or keep a copy of the image.
 
-The initial API uses one configured calibration. Per-shoot calibration
+The initial API uses the bundled calibration for every shoot. Per-shoot calibration
 selection, timestamp-based matching, and public clock publishing are separate
 steps. If capture returns HTTP 503, check the server token configuration.
-If only finalization returns 503, check the calibration path and service
-permissions.
+If only finalization returns 503, check that the bundled calibration file is
+present in the deployed checkout and readable by the AWIM service.

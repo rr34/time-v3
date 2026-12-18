@@ -6,7 +6,7 @@ from core import astropytools
 from core import metadata_tools
 from core import formatters
 
-
+# This generation of an empty AWIM tag is like schema. Don't change it and this is the source of truth for all things AWIM data related.
 def generate_empty_AWIMtag_dictionary(default_units=True):
     AWIMtag_dictionary = {}
     AWIMtag_dictionary['awim Version'] = 'awim v2025-05-26' # added DB id

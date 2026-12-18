@@ -1,0 +1,250 @@
+{
+    "awim Version": "awim v2025-05-26",
+    "awim Location Coordinates": [
+        -999.9,
+        -999.9
+    ],
+    "awim Location Coordinates Unit": "Latitude, Longitude; to 6 decimal places so ~11cm",
+    "awim Location Coordinates Source": "Attempted to get from exif GPS, but GPSInfo was not present at all in exif.",
+    "awim Location MSL": -999.9,
+    "awim Location MSL Unit": "Photo meters above sea level; to 1 decimal place so 10cm",
+    "awim Location MSL Source": "Attempted to get from exif GPS, but GPSInfo was not present at all in exif.",
+    "awim Location Terrain Elevation": -999.9,
+    "awim Location Terrain Elevation Unit": "Elevation of ground, meters above sea level; to 1 decimal place so 10cm",
+    "awim Location Terrain Elevation Source": "",
+    "awim Location AGL": -999.9,
+    "awim Location AGL Unit": "Meters above ground level; to 2 decimal places so 1cm",
+    "awim Location AGL Description": "",
+    "awim Location AGL Source": "",
+    "awim Capture Moment": "0000-01-01T00:00:00Z",
+    "awim Capture Moment Unit": "Gregorian New Style Calendar in ISO 8601 YYYY-MM-DDTHH:MM:SSZ",
+    "awim Capture Moment Source": "Attempted to get from exif, but was not present or not complete.",
+    "awim Models Type": "3d_degree_poly_fit_abs_from_center",
+    "awim Ref Pixel": [
+        2999.5,
+        1687.5
+    ],
+    "awim Ref Pixel Coord Type": "top-left is (0,0) so standard; to 1 decimal so to tenth of a pixel",
+    "awim Ref Tilt": 0.0,
+    "awim Ref Tilt Unit": "0.00 is level. -90 to 90. (+) is CCW because user moves right hand up with the camera. (+) tilt means the horizon is down on right side of image and horizon up on left side of image, vice versa for (-) tilt.",
+    "awim Ref Image Size in Pixels": [
+        6000,
+        3376
+    ],
+    "awim Ref Image Size in Pixels Note": "awim tag contains ONLY the size of the original reference image of the camera calibration - not the particular instance of the image - for two reasons: 1. The digital image itself contains its own size, so metadata size would be duplicate information, 2. The user may use some other scaled size in practice. ONLY the original reference size is necessary and appropriate for metadata.",
+    "awim Angles Models Features": [
+        "x_px",
+        "y_px",
+        "x_px^2",
+        "x_px y_px",
+        "y_px^2",
+        "x_px^3",
+        "x_px^2 y_px",
+        "x_px y_px^2",
+        "y_px^3"
+    ],
+    "awim Angles Model xang_coeffs": [
+        0.01785663980599847,
+        -3.0925378071974734e-05,
+        -2.9901853657355345e-07,
+        7.948719817645543e-08,
+        -7.412139379401373e-08,
+        -2.74655526183524e-10,
+        -2.3279822866520763e-11,
+        -6.808198450634201e-12,
+        1.8937511020037577e-11
+    ],
+    "awim Angles Model yang_coeffs": [
+        -6.628730145001497e-05,
+        0.01850139479203173,
+        8.023528116018332e-08,
+        5.812834815782935e-07,
+        -1.1739868795574773e-06,
+        -1.61459699776767e-11,
+        -5.148903872709276e-12,
+        -3.1624779097544353e-10,
+        8.080698545194498e-11
+    ],
+    "awim Pixels Model Features": [
+        "xang",
+        "yang",
+        "xang^2",
+        "xang yang",
+        "yang^2",
+        "xang^3",
+        "xang^2 yang",
+        "xang yang^2",
+        "yang^3"
+    ],
+    "awim Pixels Model xpx_coeffs": [
+        60.28891480991834,
+        -0.7799027020018461,
+        -0.36501824846952413,
+        0.00667039490952674,
+        0.04983959752172294,
+        0.012830905589069963,
+        0.0002632118833974517,
+        -0.00029016605043608035,
+        -0.000666617229920341
+    ],
+    "awim Pixels Model ypx_coeffs": [
+        0.13968418743477912,
+        54.741177153885985,
+        -0.008700850945265293,
+        -0.12382038019118424,
+        0.12049604449585766,
+        7.537800205170697e-05,
+        -0.00021666004739273603,
+        0.0041854245233565734,
+        0.001961532574236813
+    ],
+    "awim Ref Pixel Azimuth Artifae": [
+        -999.9,
+        -999.9
+    ],
+    "awim Ref Pixel Azimuth Artifae Source": "",
+    "awim Ref Pixel Azimuth Artifae Unit": "Degrees; to hundredth of a degree",
+    "awim Grid Pixels": [
+        [
+            -2999.5,
+            1687.5
+        ],
+        [
+            -999.5,
+            1687.5
+        ],
+        [
+            999.5,
+            1687.5
+        ],
+        [
+            2999.5,
+            1687.5
+        ],
+        [
+            -2999.5,
+            562.2
+        ],
+        [
+            -999.5,
+            562.2
+        ],
+        [
+            999.5,
+            562.2
+        ],
+        [
+            2999.5,
+            562.2
+        ],
+        [
+            -2999.5,
+            -562.2
+        ],
+        [
+            -999.5,
+            -562.2
+        ],
+        [
+            999.5,
+            -562.2
+        ],
+        [
+            2999.5,
+            -562.2
+        ],
+        [
+            -2999.5,
+            -1687.5
+        ],
+        [
+            -999.5,
+            -1687.5
+        ],
+        [
+            999.5,
+            -1687.5
+        ],
+        [
+            2999.5,
+            -1687.5
+        ]
+    ],
+    "awim Grid Angles": [
+        [
+            -43.28,
+            28.52
+        ],
+        [
+            -17.18,
+            28.34
+        ],
+        [
+            17.18,
+            28.34
+        ],
+        [
+            43.28,
+            28.52
+        ],
+        [
+            -43.43,
+            10.79
+        ],
+        [
+            -17.27,
+            10.27
+        ],
+        [
+            17.27,
+            10.27
+        ],
+        [
+            43.43,
+            10.79
+        ],
+        [
+            -43.43,
+            -10.79
+        ],
+        [
+            -17.27,
+            -10.27
+        ],
+        [
+            17.27,
+            -10.27
+        ],
+        [
+            43.43,
+            -10.79
+        ],
+        [
+            -43.28,
+            -28.52
+        ],
+        [
+            -17.18,
+            -28.34
+        ],
+        [
+            17.18,
+            -28.34
+        ],
+        [
+            43.28,
+            -28.52
+        ]
+    ],
+    "awim Grid Angles Unit": "Degrees, where xang from -90 left to 90 right. yang from -180 down to 180 up and abs(yang) > 90  means hemisphere behind the camera.",
+    "awim Grid Direction and Arc": [],
+    "awim Grid Direction and Arc Unit": "Degrees, direction from -90 down to 90 up. Arc distance from -180 left to 180 right and abs(arc distance) > 90 means looking in hemisphere behind the camera.",
+    "awim Grid Azimuth Artifae": [],
+    "awim Grid RA Dec": [],
+    "awim RA Dec Unit": "ICRS J2000 Epoch, to thousandth of an hour, hundredth of a degree",
+    "awim Grid Pixel Sizes": [],
+    "awim Pixel Size Unit": "Pixels per Degree; to tenth of a pixel",
+    "awim Image Field of View Fraction": -999.9,
+    "awim Image Field of View Fraction Unit": "Denominator of fraction of total that the image field of view covers. Number of images required to cover total. Minimum value of 2 without image looking behind observer.",
+    "awim DB id": -1
+}

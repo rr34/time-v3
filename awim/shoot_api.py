@@ -19,6 +19,7 @@ from db import DBshoots, DBsqlstatements
 
 router = APIRouter(prefix="/v1/shoots", tags=["AWIM capture"])
 bearer = HTTPBearer(auto_error=False)
+DEFAULT_CALIBRATION_PATH = Path(__file__).resolve().parent / "calibrations" / "sony-a7-iii-20mm.json"
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
 Frame = Annotated[str, Field(pattern=r"^[0-9]{1,12}$")]
 ShortText = Annotated[str, Field(max_length=100)]
@@ -255,9 +256,6 @@ def finalize_photo(
     camera_capture_utc: Annotated[AwareDatetime | None, Form()] = None,
 ):
     stem = image_stem(image.filename or "")
-    calibration_path = os.getenv("AWIM_CAPTURE_CALIBRATION")
-    if not calibration_path:
-        raise HTTPException(503, "AWIM capture calibration is not configured")
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug, lock=True)
         group_id = shoot["GroupID"]
@@ -285,7 +283,7 @@ def finalize_photo(
                         raise HTTPException(413, "Image exceeds 100 MiB")
                     output.write(chunk)
             try:
-                calibration = json.loads(Path(calibration_path).read_text())
+                calibration = json.loads(DEFAULT_CALIBRATION_PATH.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 raise HTTPException(503, "AWIM capture calibration could not be loaded") from None
             if not photo["SiteName"]:
