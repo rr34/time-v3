@@ -406,7 +406,12 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 	else:
 		raise ValueError(f'No usable azimuth for source {az_source!r}.')
 
-	if art_source not in ('direct from user', 'celestial object in photo') or photoshoot_dictionary['Artifae'] is None:
+	if art_source not in (
+		'direct from user',
+		'celestial object in photo',
+		'pixel coords on horizon',
+		'pixel coords known altitude difference from camera at known distance (camera and point latlongs)',
+	) or photoshoot_dictionary['Artifae'] is None:
 		raise ValueError(f'No usable artifae for source {art_source!r}.')
 	artifae = float(photoshoot_dictionary['Artifae'])
 	source_str += f' Artifae from {art_source}.'

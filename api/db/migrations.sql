@@ -22,7 +22,10 @@ ALTER TABLE photos_awim
     'known camera latlong and pixel coords of point-in-photo with latlong',
     'known azimuth to pixel in photo'
   ) NULL,
-  MODIFY COLUMN ArtSource ENUM('direct from user','celestial object in photo') NULL,
+  MODIFY COLUMN ArtSource ENUM(
+    'direct from user', 'celestial object in photo', 'pixel coords on horizon',
+    'pixel coords known altitude difference from camera at known distance (camera and point latlongs)'
+  ) NULL,
   MODIFY COLUMN Orientation ENUM('landscape','portrait','square') NULL,
   MODIFY COLUMN RefTripodDirectionMoved ENUM('left','right') NULL
     COMMENT 'Right adds and left subtracts from the snapped azimuth.',

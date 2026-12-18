@@ -194,7 +194,12 @@ const photoEnums = {
     "known camera latlong and pixel coords of point-in-photo with latlong",
     "known azimuth to pixel in photo",
   ],
-  ArtSource: ["direct from user", "celestial object in photo"],
+  ArtSource: [
+    "direct from user",
+    "celestial object in photo",
+    "pixel coords on horizon",
+    "pixel coords known altitude difference from camera at known distance (camera and point latlongs)",
+  ],
   Orientation: ["landscape", "portrait", "square"],
   RefTripodDirectionMoved: ["left", "right"],
 };
