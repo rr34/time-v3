@@ -2,6 +2,28 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0003: awim-shoot-capture
+-- Additive. The ALTER takes a metadata lock. Replay is safe after interruption.
+
+CREATE TABLE IF NOT EXISTS awim_shoots (
+  GroupID INT NOT NULL PRIMARY KEY,
+  OwnerKey VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  ShootSlug VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  FilenamePrefix VARCHAR(100) NOT NULL,
+  FrameDigits TINYINT UNSIGNED NOT NULL,
+  FilenameSuffix VARCHAR(100) NOT NULL,
+  DefaultBracketSize SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+  UNIQUE KEY awim_owner_shoot_slug (OwnerKey, ShootSlug),
+  FOREIGN KEY (GroupID) REFERENCES photos_groups (group_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE photos_awim
+  ADD COLUMN IF NOT EXISTS MomentPhoneRecorded DATETIME(3) NULL COMMENT 'UTC time recorded by the phone at the shoot.',
+  ADD COLUMN IF NOT EXISTS CameraReference LONGTEXT NULL COMMENT 'Bracket frame IDs and effective size.',
+  ADD COLUMN IF NOT EXISTS CaptureRequestID CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  ADD UNIQUE INDEX IF NOT EXISTS awim_capture_request (CaptureRequestID);
+-- end migration 0003
+
 -- migration 0002: remove-legacy-photo-fields
 -- Pause legacy photo imports during apply. The ALTER takes a metadata lock.
 -- The runner checks that populated coordinates and filenames have current

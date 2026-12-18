@@ -380,7 +380,7 @@ ON DUPLICATE KEY UPDATE
 
 
 # Duplicate data, but this puts the calculated values in the DB for a table view of how the awim tag values were calculated.
-def update_scratchpad(AWIMtag_dictionary, dev_dict, camera_basename):
+def update_scratchpad(AWIMtag_dictionary, dev_dict, camera_basename, cursor=None):
     momentcapture = formatters.format_datetime(AWIMtag_dictionary['awim Capture Moment'], 'to string for mysql')
     basename = dev_dict['Basename']
     photomsl = AWIMtag_dictionary['awim Location MSL']
@@ -393,7 +393,7 @@ def update_scratchpad(AWIMtag_dictionary, dev_dict, camera_basename):
     qms_tuple = (momentcapture, basename, json.dumps([camera_basename]), photomsl,
                  one_side_actual_az, snapped_az, azart[0], azart[1], awimtag, dbid)
 
-    results = DBfunctions.sql_execute("""
+    statement = """
 UPDATE photos_awim
 SET
     MomentCapture = ?,
@@ -406,9 +406,11 @@ SET
     Artifae = ?,
     awimTag = ?
 WHERE photo_id = ? ;
-""", qms_tuple, result_type='updatedb')
-
-    return results
+"""
+    if cursor is not None:
+        cursor.execute(statement, qms_tuple)
+    else:
+        DBfunctions.sql_execute(statement, qms_tuple, result_type='updatedb')
 
 
 def get_stars(MagRankAll, LatDec_filter=False):

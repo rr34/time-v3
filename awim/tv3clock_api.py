@@ -5,10 +5,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 import os
 from tv3clock import clockactions
+from shoot_api import router as shoot_router
 
 app = FastAPI()
 env_path = Path(__file__).parent/".env"
 load_dotenv(dotenv_path=env_path)
+app.include_router(shoot_router)
 
 origins = [o.strip() for o in os.getenv("CLIENT_ORIGINS", "").split(",") if o.strip()]
 print('Allowed origins: ', origins)

@@ -1,0 +1,307 @@
+"""Authenticated AWIM capture and review for the Time V3 Agent backend."""
+from datetime import datetime, timezone
+from hmac import compare_digest
+import json
+import os
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+from typing import Annotated, Literal
+from uuid import UUID
+
+import mariadb
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from core import camera, formatters
+from db import DBshoots, DBsqlstatements
+
+router = APIRouter(prefix="/v1/shoots", tags=["AWIM capture"])
+bearer = HTTPBearer(auto_error=False)
+Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
+Frame = Annotated[str, Field(pattern=r"^[0-9]{1,12}$")]
+ShortText = Annotated[str, Field(max_length=100)]
+
+
+def agent_owner(
+    auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    owner: Annotated[str | None, Header(alias="X-AWIM-Owner", max_length=100)] = None,
+):
+    token = os.getenv("AWIM_CAPTURE_TOKEN")
+    if not token:
+        raise HTTPException(503, "AWIM capture is disabled")
+    if not auth or not compare_digest(auth.credentials.encode(), token.encode()):
+        raise HTTPException(401, "Invalid service credential", headers={"WWW-Authenticate": "Bearer"})
+    if not owner or not owner.strip():
+        raise HTTPException(400, "X-AWIM-Owner is required")
+    return owner
+
+
+Owner = Annotated[str, Depends(agent_owner)]
+
+
+class CaptureModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
+
+
+class Shoot(CaptureModel):
+    slug: Slug
+    name: Annotated[str, Field(min_length=1, max_length=256)]
+    filenamePrefix: Annotated[str, Field(max_length=100, pattern=r"^[^/\\]*$")] = ""
+    frameDigits: Annotated[int, Field(ge=1, le=12)]
+    filenameSuffix: Annotated[str, Field(max_length=100, pattern=r"^[^/\\]*$")] = ""
+    defaultBracketSize: Annotated[int, Field(ge=1, le=999)] = 1
+
+
+class Measurements(CaptureModel):
+    SiteName: ShortText | None = None
+    PointName: ShortText | None = None
+    Description: Annotated[str, Field(max_length=10000)] | None = None
+    Latitude: Annotated[float, Field(ge=-90, le=90)] | None = None
+    Longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
+    PhotoMSL: Annotated[float, Field(ge=-12000, le=12000)] | None = None
+    PhotoAGL: Annotated[float, Field(ge=-12000, le=12000)] | None = None
+    TerrainElevation: Annotated[float, Field(ge=-12000, le=12000)] | None = None
+    PhotoAGLDescription: Annotated[str, Field(max_length=10000)] | None = None
+    CamTimeError: Annotated[int, Field(ge=-2147483648, le=2147483647)] | None = None
+    TZOffset: Annotated[float, Field(ge=-14, le=14)] | None = None
+    AzSource: Literal["offset from reference object", "direct from user"] | None = None
+    ArtSource: Literal["direct from user"] | None = None
+    Azimuth: Annotated[float, Field(ge=0, lt=360)] | None = None
+    Artifae: Annotated[float, Field(ge=-90, le=90)] | None = None
+    AzRefObj_Name: ShortText | None = None
+    AzRefObj_Shape: Literal["rectangle", "square", "line", "triangle", "pentagon", "lat long coordinates"] | None = None
+    AzRefObj_GuessAz: Annotated[float, Field(ge=0, lt=360)] | None = None
+    AzRefObj_OneSideActualAz: Annotated[float, Field(ge=0, lt=360)] | None = None
+    AzRefObj_Pt1Latitude: Annotated[float, Field(ge=-90, le=90)] | None = None
+    AzRefObj_Pt1Longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
+    AzRefObj_Pt2Latitude: Annotated[float, Field(ge=-90, le=90)] | None = None
+    AzRefObj_Pt2Longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
+    RefTripodDirectionMoved: Literal["left", "right"] | None = None
+    RefTripod1: Annotated[float, Field(ge=-9999999, le=9999999)] | None = None
+    RefTripod2: Annotated[float, Field(ge=-9999999, le=9999999)] | None = None
+    Orientation: Literal["landscape", "portrait", "square"] | None = None
+
+
+class Capture(CaptureModel):
+    requestId: UUID
+    recordedAtUtc: AwareDatetime
+    lastFrameId: Frame
+    firstFrameId: Frame | None = None
+    bracketSize: Annotated[int, Field(ge=1, le=999)] | None = None
+    measurements: Measurements = Field(default_factory=Measurements)
+
+
+class Match(CaptureModel):
+    filename: Annotated[str, Field(min_length=1, max_length=255)]
+
+
+def require_shoot(cursor, owner, slug, lock=False):
+    shoot = DBshoots.get_shoot(cursor, owner, slug, lock)
+    if shoot is None:
+        raise HTTPException(404, "Shoot not found")
+    return shoot
+
+
+def shoot_response(shoot, rows):
+    photos = [photo_response(row) for row in rows]
+    digits = shoot["FrameDigits"]
+    next_frame = None
+    if photos:
+        reference = photos[-1]["cameraReference"]
+        next_frame_int = int(reference["lastFrameId"]) + shoot["DefaultBracketSize"]
+        if next_frame_int < 10 ** digits:
+            next_frame = str(next_frame_int).zfill(digits)
+    return {
+        "slug": shoot["ShootSlug"], "name": shoot["GroupName"],
+        "filenamePrefix": shoot["FilenamePrefix"], "frameDigits": digits,
+        "filenameSuffix": shoot["FilenameSuffix"], "defaultBracketSize": shoot["DefaultBracketSize"],
+        "nextLastFrameId": next_frame, "photos": photos,
+    }
+
+
+def photo_response(row):
+    timestamp = row["MomentPhoneRecorded"].replace(tzinfo=timezone.utc)
+    return {
+        "photoId": row["photo_id"], "requestId": row["CaptureRequestID"],
+        "recordedAtUtc": timestamp, "cameraReference": json.loads(row["CameraReference"]),
+        "basename": row["Basename"], "cameraFilenames": json.loads(row["CamFilenames"] or "[]"),
+        "measurements": {field: row.get(field) for field in Measurements.model_fields},
+    }
+
+
+@router.put("/{slug}")
+def put_shoot(slug: Slug, payload: Shoot, owner: Owner):
+    if slug != payload.slug:
+        raise HTTPException(422, "Path and body shoot slugs must match")
+    try:
+        with DBshoots.transaction() as cursor:
+            shoot = DBshoots.get_shoot(cursor, owner, slug)
+            if shoot is None:
+                shoot = DBshoots.create_shoot(
+                    cursor, owner, slug, payload.name, payload.filenamePrefix,
+                    payload.frameDigits, payload.filenameSuffix, payload.defaultBracketSize,
+                )
+            return checked_shoot_response(shoot, payload, DBshoots.photos(cursor, shoot["GroupID"]))
+    except mariadb.IntegrityError:
+        with DBshoots.transaction() as cursor:
+            shoot = require_shoot(cursor, owner, slug)
+            return checked_shoot_response(shoot, payload, DBshoots.photos(cursor, shoot["GroupID"]))
+
+
+def checked_shoot_response(shoot, payload, rows):
+    result = shoot_response(shoot, rows)
+    if any(result[key] != value for key, value in payload.model_dump().items()):
+        raise HTTPException(409, "Shoot exists with different settings")
+    return result
+
+
+@router.get("")
+def list_shoots(owner: Owner):
+    with DBshoots.transaction() as cursor:
+        return DBshoots.list_shoots(cursor, owner)
+
+
+@router.get("/{slug}")
+def get_shoot(slug: Slug, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug)
+        return shoot_response(shoot, DBshoots.photos(cursor, shoot["GroupID"]))
+
+
+@router.post("/{slug}/photos")
+def record_photo(slug: Slug, payload: Capture, owner: Owner):
+    try:
+        with DBshoots.transaction() as cursor:
+            shoot = require_shoot(cursor, owner, slug, lock=True)
+            group_id = shoot["GroupID"]
+            rows = DBshoots.photos(cursor, group_id)
+            request_id = str(payload.requestId)
+            recorded_at = payload.recordedAtUtc.astimezone(timezone.utc).replace(tzinfo=None)
+            recorded_at = recorded_at.replace(microsecond=recorded_at.microsecond // 1000 * 1000)
+            for row in rows:
+                if row["CaptureRequestID"] == request_id:
+                    return photo_response(row)
+            digits = shoot["FrameDigits"]
+            last = int(payload.lastFrameId)
+            size = payload.bracketSize or shoot["DefaultBracketSize"]
+            first = int(payload.firstFrameId) if payload.firstFrameId is not None else last - size + 1
+            if not 0 <= first <= last < 10 ** digits or any(
+                value is not None and len(value) > digits for value in (payload.firstFrameId, payload.lastFrameId)
+            ):
+                raise HTTPException(422, "Frame range must fit the shoot filename format")
+            reference = {
+                "firstFrameId": str(first).zfill(digits), "lastFrameId": str(last).zfill(digits),
+                "bracketSize": last - first + 1,
+            }
+            photo_id = DBshoots.insert_photo(
+                cursor, group_id, request_id, recorded_at, reference, payload.measurements.model_dump(),
+            )
+            return photo_response(dict(photo_id=photo_id, CaptureRequestID=request_id,
+                MomentPhoneRecorded=recorded_at, CameraReference=json.dumps(reference),
+                Basename=None, CamFilenames=None, **payload.measurements.model_dump()))
+    except mariadb.IntegrityError:
+        raise HTTPException(409, "Capture request ID is already in use") from None
+
+
+@router.patch("/{slug}/photos/{photo_id}")
+def edit_photo(slug: Slug, photo_id: int, payload: Measurements, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug, lock=True)
+        photo = DBshoots.photo_for_tagging(cursor, shoot["GroupID"], photo_id)
+        if photo is None or not photo["CaptureRequestID"]:
+            raise HTTPException(404, "Captured photo not found")
+        if photo["Basename"]:
+            raise HTTPException(409, "Photo has already been finalized")
+        changes = payload.model_dump(exclude_unset=True)
+        DBshoots.update_measurements(cursor, photo_id, changes)
+        return photo_response({**photo, **changes})
+
+
+def image_stem(filename):
+    path = Path(filename)
+    if path.name != filename or "\\" in filename or "\x00" in filename or path.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+        raise HTTPException(422, "Use a PNG or JPEG filename without a directory")
+    return path.stem
+
+
+def match_candidates(shoot, rows, stem):
+    pattern = f'{re.escape(shoot["FilenamePrefix"])}([0-9]{{{shoot["FrameDigits"]}}}){re.escape(shoot["FilenameSuffix"])}'
+    parsed = re.fullmatch(pattern, stem)
+    photos = [photo_response(row) for row in rows]
+    exact = [photo for photo in photos if stem in photo["cameraFilenames"]]
+    if exact or parsed is None:
+        return exact
+    frame = int(parsed[1])
+    return [photo for photo in photos if not photo["basename"]
+            and int(photo["cameraReference"]["firstFrameId"]) <= frame <= int(photo["cameraReference"]["lastFrameId"])]
+
+
+@router.post("/{slug}/match")
+def match_upload(slug: Slug, payload: Match, owner: Owner):
+    stem = image_stem(payload.filename)
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug)
+        candidates = match_candidates(shoot, DBshoots.photos(cursor, shoot["GroupID"]), stem)
+    status = "matched" if len(candidates) == 1 else "ambiguous" if candidates else "unmatched"
+    return {"status": status, "candidates": candidates}
+
+
+@router.post("/{slug}/photos/{photo_id}/finalize")
+def finalize_photo(
+    slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
+    confirm_match: Annotated[bool, Form()] = False,
+    camera_capture_utc: Annotated[AwareDatetime | None, Form()] = None,
+):
+    stem = image_stem(image.filename or "")
+    calibration_path = os.getenv("AWIM_CAPTURE_CALIBRATION")
+    if not calibration_path:
+        raise HTTPException(503, "AWIM capture calibration is not configured")
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug, lock=True)
+        group_id = shoot["GroupID"]
+        photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
+        if photo is None or not photo["CaptureRequestID"]:
+            raise HTTPException(404, "Captured photo not found")
+        if photo["Basename"]:
+            if json.loads(photo["CamFilenames"] or "[]") == [stem]:
+                return {"photoId": photo_id, "basename": photo["Basename"], "awimTag": json.loads(photo["awimTag"])}
+            raise HTTPException(409, "Photo already finalized using another image")
+        candidates = match_candidates(shoot, DBshoots.photos(cursor, group_id), stem)
+        if any(candidate["basename"] for candidate in candidates):
+            raise HTTPException(409, "Image already assigned to another photo")
+        if not confirm_match and [candidate["photoId"] for candidate in candidates] != [photo_id]:
+            raise HTTPException(409, "Review the match and explicitly confirm the photo")
+        if image.size is not None and image.size > 100 * 1024 * 1024:
+            raise HTTPException(413, "Image exceeds 100 MiB")
+        with TemporaryDirectory(prefix="awim-capture-") as directory:
+            path = Path(directory) / ("upload" + Path(image.filename).suffix.lower())
+            with path.open("wb") as output:
+                size = 0
+                while chunk := image.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > 100 * 1024 * 1024:
+                        raise HTTPException(413, "Image exceeds 100 MiB")
+                    output.write(chunk)
+            try:
+                calibration = json.loads(Path(calibration_path).read_text())
+            except (OSError, ValueError):
+                raise HTTPException(503, "AWIM capture calibration could not be loaded") from None
+            if not photo["SiteName"]:
+                raise HTTPException(422, "SiteName is needed to generate the basename")
+            reviewed_time = camera_capture_utc.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
+                "+00:00", "Z") if camera_capture_utc else None
+            try:
+                tag, derived = camera.generate_tag_from_exif_plus_misc(
+                    str(path), calibration, photo, reviewed_time, require_capture_utc=True,
+                )
+                capture = formatters.format_datetime(tag["awim Capture Moment"], "to string for filename")
+                basename = photo["SiteName"].replace(" ", "") + "-" + capture + "-" + stem.replace(" ", "").replace("_", "")
+                if len(basename) > 100 or "/" in basename or "\\" in basename:
+                    raise ValueError("Generated basename is invalid or exceeds 100 characters")
+                derived.update(Basename=basename, awimTag=json.dumps(tag, allow_nan=False))
+            except (ValueError, TypeError, KeyError, OSError) as error:
+                raise HTTPException(422, f"Unable to tag photo: {error}") from None
+        DBsqlstatements.update_scratchpad(tag, derived, stem, cursor=cursor)
+        return {"photoId": photo_id, "basename": basename, "awimTag": tag}

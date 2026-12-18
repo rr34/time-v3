@@ -3,15 +3,19 @@ import mariadb
 import pandas as pd
 import json
 
+def connect():
+    return mariadb.connect(
+        user=os.getenv('MYSQL_USER'),
+        host=os.getenv('MYSQL_HOST'),
+        password=os.getenv('MYSQL_PASSWORD'),
+        port=int(os.getenv('MYSQL_PORT')),
+        database=os.getenv('MYSQL_DATABASE'),
+    )
+
+
 def sql_execute(text, user_input=None, result_type=None, many=False):
     try:
-        conn = mariadb.connect(
-            user=os.getenv('MYSQL_USER'),
-            host=os.getenv('MYSQL_HOST'),
-            password=os.getenv('MYSQL_PASSWORD'),
-            port=int(os.getenv('MYSQL_PORT')),
-            database=os.getenv('MYSQL_DATABASE')
-        )
+        conn = connect()
     except mariadb.Error as e:
         print(f"Error connecting to MariaDB platform: {e}")
         sys.exit(1)

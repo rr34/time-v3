@@ -337,6 +337,19 @@ async function verifyPhotos(connection, version) {
     const remaining = removedPhotoColumns.filter((column) => columns.has(column));
     if (remaining.length) throw new Error(`Legacy columns are still present in photos_awim: ${remaining.join(", ")}.`);
   }
+  if (version >= 3) {
+    for (const [column, type] of Object.entries({
+      MomentPhoneRecorded: "datetime(3)", CameraReference: "longtext", CaptureRequestID: "char(36)",
+    })) {
+      if (columns.get(column)?.type !== type) {
+        throw new Error(`Expected photos_awim.${column} to have type ${type}.`);
+      }
+    }
+    await connection.query(`
+      SELECT GroupID, OwnerKey, ShootSlug, FilenamePrefix, FrameDigits, FilenameSuffix, DefaultBracketSize
+      FROM awim_shoots LIMIT 0
+    `);
+  }
   const [filenames] = await connection.query(`
     SELECT photo_id, CamFilenames FROM photos_awim
     WHERE CamFilenames IS NOT NULL
@@ -416,6 +429,7 @@ async function migrate(mode) {
           throw new Error("Preserved photo metadata changed during the migration.");
         }
       }
+      if (migration.version === 3) await verifyPhotos(connection, 3);
       await connection.query(`
         CREATE TABLE IF NOT EXISTS database_meta (
           singleton TINYINT NOT NULL PRIMARY KEY CHECK (singleton = 1),

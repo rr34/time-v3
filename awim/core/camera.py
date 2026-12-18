@@ -321,7 +321,7 @@ def _photo_coordinates(photo, latitude_column, longitude_column):
 	return coordinates
 
 
-def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary):
+def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False):
 	# AWIMtag_dictionary['Location'] = [40.298648, -83.055772] # Time v3 Technology shop default for now.
 	# tz = 'US/Eastern'
 	metadata_dict = metadata_tools.get_metadata(image_path)
@@ -346,11 +346,17 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 		AWIMtag_dictionary[f'{tag_field} Source'] = 'Photoshoot Data'
 	AWIMtag_dictionary['awim Location AGL Description'] = photoshoot_dictionary['PhotoAGLDescription']
 
-	datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(metadata_dict)
-	camtime_adjustment = photoshoot_dictionary['CamTimeError']
-	if camtime_adjustment == None:
-		camtime_adjustment = 0
-	datetime_str = formatters.adjust_datetime_byseconds(datetime_str, camtime_adjustment)
+	if capture_moment is None:
+		datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(metadata_dict)
+		if not datetime_str:
+			raise ValueError('The image has no capture timestamp. Supply the reviewed camera capture time.')
+		if require_capture_utc and 'probably not UTC' in datetime_source:
+			raise ValueError('The image time has no UTC offset. Supply the reviewed camera capture time.')
+		camtime_adjustment = photoshoot_dictionary['CamTimeError'] or 0
+		datetime_str = formatters.adjust_datetime_byseconds(datetime_str, camtime_adjustment)
+	else:
+		datetime_str, datetime_source = capture_moment, 'Reviewed camera capture time'
+
 	AWIMtag_dictionary['awim Capture Moment'] = datetime_str
 	AWIMtag_dictionary['awim Capture Moment Source'] = datetime_source
 
@@ -454,6 +460,5 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 
 	AWIMtag_dictionary = formatters.round_AWIMtag(AWIMtag_dictionary)
 
-	AWIMtag_dictionary.update(metadata_dict)
-
-	return AWIMtag_dictionary, dev_dict
+	# Keep generated fields authoritative when older PNGs already contain AWIM data.
+	return {**metadata_dict, **AWIMtag_dictionary}, dev_dict

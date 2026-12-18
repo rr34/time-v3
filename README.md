@@ -209,6 +209,11 @@ pending blocks in version order and records the last verified version in
 development database, import the version-0 `api/db/schema.sql` before running
 migrations. The baseline contains `DROP TABLE` statements.
 
+## Agent photo capture
+
+See the [AWIM capture API handoff](awim/docs/capture-api.md) for the Agent
+backend contract, server settings, and phone capture and upload workflow.
+
 ## Project notes
 
 ### TODOnext, to deploy to a raspberry pi in Razor's Edge

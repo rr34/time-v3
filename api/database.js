@@ -29,6 +29,10 @@ export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock"
   const whereClause = useSlug ? "g.GroupSlug = ?" : "g.group_id = ?";
   const param = useSlug ? groupSlug.trim() : groupId;
 
+  const managedShootFilter = normalizedGroupType === "batch"
+    ? "AND NOT EXISTS (SELECT 1 FROM awim_shoots s WHERE s.GroupID = g.group_id)"
+    : "";
+
   const query = `
     SELECT p.Basename, p.awimTag
     FROM photos_awim p
@@ -36,6 +40,7 @@ export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock"
     JOIN photos_groups g ON g.group_id = pg.GroupID
     WHERE ${whereClause}
       AND g.GroupType = ?
+      ${managedShootFilter}
     ORDER BY p.photo_id
     LIMIT 100
   `;
