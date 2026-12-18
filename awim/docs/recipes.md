@@ -24,3 +24,9 @@ Tasks:
 Notes:
 - `--root` changes the working directory used by file-based tasks. The default is the monorepo's `awim/` directory.
 - All tasks run synchronously in-process and assume local files are prepared.
+
+For an HDR photo, record the possible finished-image stems in
+`photos_awim.CamFilenames`. Stage one finished image whose stem matches
+an entry before running `generate-image-tags`. The matched stem supplies
+the camera portion of a new `Basename`. After successful tagging,
+`CamFilenames` holds just the matched stem. An existing `Basename` is reused.

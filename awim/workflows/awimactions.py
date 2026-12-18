@@ -44,81 +44,68 @@ def generate_metatext_files():
 
 def add_camfilenames_todb() -> None:
     workingpath = os.path.join(os.getcwd(), 'working')
-    camfilenames_list = []
-    for file in os.listdir(workingpath):
-        file_type = os.path.splitext(file)[-1]
-        file_base = os.path.splitext(file)[0]
-        if file_type.lower() in ('.jpg', '.png', 'jpeg'):
-            file_path = os.path.join(workingpath, file)
-            camfilenames_list.append(file_base)
-    DBsqlstatements.insert_camfilenames(camfilenames_list)
+    camera_filenames = sorted({
+        stem for stem, extension in (os.path.splitext(name) for name in os.listdir(workingpath))
+        if extension.lower() in ('.jpg', '.png', '.jpeg')
+    })
+    DBsqlstatements.insert_camfilenames(camera_filenames)
 
 
 def generate_image_tags(group_id: AnyStr) -> None:
-    # 1. Get lists of photo files and list of entries in the database.
-    photoshoot_basenames = DBsqlstatements.get_basenames(group_id)
+    photos = DBsqlstatements.get_batch_photos(group_id)
     workingpath = os.path.join(os.getcwd(), 'working')
-    imagebases_list = []
-    images_list_iterable = []
-    for file in os.listdir(workingpath):
-        file_type = os.path.splitext(file)[-1]
-        file_base = os.path.splitext(file)[0]
-        if 'cam_awim.json' in file.lower(): # software could eventually select the correct camera awim from many based on the exif lens information from the images, but for now all photos in the batch need to be taken with the same lens.
-            awim_path = os.path.join(workingpath, file)
-            with open(awim_path, 'r') as json_file:
-                cam_AWIMtag_dictionary = json.load(json_file) # todonext: start troubleshooting here. Possibly regenerate camawim because the one I have didn't work here.
-        elif file_type.lower() in ('.jpg', '.png', 'jpeg'):
-            file_path = os.path.join(workingpath, file)
-            imagebases_list.append(file_base)
-            if file_base in photoshoot_basenames:
-                images_list_iterable.append((file_path, file_base)) # enough information to match the image file path to the correct unique entry in the database.
+    image_paths = {}
+    calibration_paths = []
+    for filename in sorted(os.listdir(workingpath)):
+        stem, extension = os.path.splitext(filename)
+        path = os.path.join(workingpath, filename)
+        if 'cam_awim.json' in filename.lower() and os.path.isfile(path):
+            calibration_paths.append(path)
+        elif extension.lower() in ('.jpg', '.png', '.jpeg') and os.path.isfile(path):
+            image_paths.setdefault(stem, []).append(path)
 
-    # 2. Match the photo files to entries in the database and identify mismatches.
-    matches = list(set(photoshoot_basenames).intersection(imagebases_list))
-    lonely_files = list(set(imagebases_list) - set(photoshoot_basenames))
-    lonely_shootentries = list(set(photoshoot_basenames) - set(imagebases_list))
-    if len(lonely_files) == 0 and len(lonely_shootentries) == 0:
-        perfect_match = True
-    else:
-        perfect_match = False
-    if perfect_match:
-        print('Photo files and shoot entries match perfectly.')
-    else:
-        print('Lonely files list: ' + str(lonely_files))
-        print('Lonely photoshoot entries list: ' + str(lonely_shootentries))
+    if len(calibration_paths) != 1:
+        raise ValueError('Expected one camera AWIM calibration JSON file in working/.')
+    with open(calibration_paths[0]) as calibration_file:
+        camera_tag = json.load(calibration_file)
 
-    # 3. Iterate over the image files using the basename to get the unique corresponding entry in the database.
-    for image in images_list_iterable:
-        image_path = image[0]
-        camimage_basename = image[1]
-        photoshoot_dictionary = DBsqlstatements.get_photo(group_id, camimage_basename)
-        if len(photoshoot_dictionary) == 1:
-            photoshoot_dictionary = photoshoot_dictionary[0]
-        elif len(photoshoot_dictionary) > 1:
-            print('Duplicate entry for basename: ' + camimage_basename)
-        elif len(photoshoot_dictionary) < 1:
-            print('Some unknown error for : ' + camimage_basename)
-        
-        AWIMtag_dict, dev_dict = camera.generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary)
+    planned = []
+    claimed = set()
+    for photo in photos:
+        camera_filenames = json.loads(photo['CamFilenames']) if photo['CamFilenames'] is not None else []
+        if not isinstance(camera_filenames, list) or any(
+            not isinstance(name, str) or not name.strip() for name in camera_filenames
+        ):
+            raise ValueError(f"Invalid CamFilenames for photo {photo['photo_id']}.")
+        matches = [path for stem in camera_filenames for path in image_paths.get(stem, [])]
+        if not matches:
+            print(f"No working image for photo {photo['photo_id']}: {camera_filenames}")
+            continue
+        if len(matches) != 1 or matches[0] in claimed:
+            raise ValueError(f"Expected one unambiguous working image for photo {photo['photo_id']}.")
+        image_path = matches[0]
+        claimed.add(image_path)
+        planned.append((photo, image_path))
 
-        # 4. Save each awim tag json file, along with a copy of the image file of the same base name.
-        moment_capture = formatters.format_datetime(AWIMtag_dict['awim Capture Moment'], 'to string for filename')
-        photo_basename = photoshoot_dictionary['SiteName'].replace(' ', '') + '-' + moment_capture + '-' + camimage_basename.replace(' ', '').replace('_', '')
-        image_filetype = os.path.splitext(image_path)[1]
-        new_image_path = os.path.join(workingpath, photo_basename) + image_filetype.lower()
-        json_path = os.path.join(workingpath, photo_basename) + '.json'
+    for photo, image_path in planned:
+        camera_basename, extension = os.path.splitext(os.path.basename(image_path))
+        awim_tag, dev_dict = camera.generate_tag_from_exif_plus_misc(image_path, camera_tag, photo)
+        moment_capture = formatters.format_datetime(awim_tag['awim Capture Moment'], 'to string for filename')
+        photo_basename = photo['Basename'] or (
+            photo['SiteName'].replace(' ', '') + '-' + moment_capture + '-' +
+            camera_basename.replace(' ', '').replace('_', '')
+        )
+        output_image = os.path.join(workingpath, photo_basename + extension.lower())
+        output_tag = os.path.join(workingpath, photo_basename + '.json')
 
-        with open(json_path, "w") as text_file:
-            json.dump(AWIMtag_dict, text_file, indent=4, sort_keys=True)
+        with open(output_tag, 'w') as tag_file:
+            json.dump(awim_tag, tag_file, indent=4, sort_keys=True)
+        if os.path.abspath(image_path) != os.path.abspath(output_image):
+            shutil.copy2(image_path, output_image)
 
-        shutil.copy2(image_path, new_image_path) # todo: generate the tag in place, then rename the file later? copy2 preserves metadata like time stamps
-
-        # 5. Update the DB with values caluclated for awim tag to show "scratchpad notes". These are duplicate to the awim tag values, but useful mostly for dev.
         dev_dict['Basename'] = photo_basename
-        dev_dict['awimTag'] = json.dumps(AWIMtag_dict, indent=4, sort_keys=True)
-        DBsqlstatements.update_scratchpad(AWIMtag_dict, dev_dict)
-
-    return
+        dev_dict['awimTag'] = json.dumps(awim_tag, indent=4, sort_keys=True)
+        DBsqlstatements.update_scratchpad(awim_tag, dev_dict, camera_basename)
 
 
 def lightroom_timelapse_XMP_process():

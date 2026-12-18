@@ -1,45 +1,28 @@
+import json
 from typing import List, Any
 from db import DBfunctions
 from core import formatters
 
 
 def insert_camfilenames(camfilenames: List[str]) -> None:
-    qms_tuple = [(camfilename,) for camfilename in camfilenames]
-    results = DBfunctions.sql_execute("""
-INSERT INTO photos_awim (CamFilename)
-VALUES (%s) ;
-""", qms_tuple, result_type='updatedb', many=True)
+    if not camfilenames:
+        return
+    DBfunctions.sql_execute("""
+INSERT INTO photos_awim (CamFilenames)
+VALUES (?) ;
+""", [(json.dumps([name]),) for name in camfilenames], result_type='updatedb', many=True)
 
-    return results
 
-
-def get_photo(group_id, basename):
-    qms_tuple = (group_id, basename)
-    results = DBfunctions.sql_execute("""
+def get_batch_photos(group_id):
+    return DBfunctions.sql_execute("""
 SELECT p.*
 FROM photos_awim p
-JOIN photo_grouping pg ON pg.PhotoID = p.photo_id
-JOIN groups g ON g.group_id = pg.GroupID
+JOIN photos_groups_join pg ON pg.PhotoID = p.photo_id
+JOIN photos_groups g ON g.group_id = pg.GroupID
 WHERE g.GroupType = 'batch'
 AND g.group_id = ?
-AND p.CamFilename = ?;
-""", qms_tuple, result_type='listdictionaries')
-
-    return results
-
-
-def get_basenames(group_id):
-    qms_tuple = (group_id,)
-    results = DBfunctions.sql_execute("""
-SELECT p.CamFilename
-FROM photos_awim p
-JOIN photo_grouping pg ON pg.PhotoID = p.photo_id
-JOIN groups g ON g.group_id = pg.GroupID
-WHERE g.GroupType = 'batch'
-AND g.group_id = ? ;
-""", qms_tuple, result_type='listsinglefield')
-
-    return results
+ORDER BY p.photo_id;
+""", (group_id,), result_type='listdictionaries')
 
 
 def get_photos_with_coordinates():
@@ -391,28 +374,32 @@ ON DUPLICATE KEY UPDATE
 
 
 # Duplicate data, but this puts the calculated values in the DB for a table view of how the awim tag values were calculated.
-def update_scratchpad(AWIMtag_dictionary, dev_dict):
+def update_scratchpad(AWIMtag_dictionary, dev_dict, camera_basename):
     momentcapture = formatters.format_datetime(AWIMtag_dictionary['awim Capture Moment'], 'to string for mysql')
     basename = dev_dict['Basename']
     photomsl = AWIMtag_dictionary['awim Location MSL']
-    objadjaz = dev_dict.get('AzRefObjAdjAz')
+    snapped_az = dev_dict.get('AzRefObj_SnappedAz')
+    one_side_actual_az = dev_dict.get('AzRefObj_OneSideActualAz')
     azart = AWIMtag_dictionary['awim Ref Pixel Azimuth Artifae']
     awimtag = dev_dict['awimTag']
-    dbid = AWIMtag_dictionary['DB id']
+    dbid = AWIMtag_dictionary['awim DB id']
 
-    qms_tuple = (momentcapture, basename, photomsl, objadjaz, azart[0], azart[1], awimtag, dbid)
+    qms_tuple = (momentcapture, basename, json.dumps([camera_basename]), photomsl,
+                 one_side_actual_az, snapped_az, azart[0], azart[1], awimtag, dbid)
 
     results = DBfunctions.sql_execute("""
 UPDATE photos_awim
 SET
     MomentCapture = ?,
     Basename = ?,
+    CamFilenames = ?,
     PhotoMSL = ?,
-    AzRefObjAdjAz = ?,
+    AzRefObj_OneSideActualAz = COALESCE(?, AzRefObj_OneSideActualAz),
+    AzRefObj_SnappedAz = ?,
     Azimuth = ?,
     Artifae = ?,
     awimTag = ?
-WHERE id = ? ;
+WHERE photo_id = ? ;
 """, qms_tuple, result_type='updatedb')
 
     return results

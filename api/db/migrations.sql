@@ -1,0 +1,92 @@
+-- AWIM migration ledger. Add new blocks at the top. Apply oldest pending first.
+-- Applied blocks are immutable. schema.sql is the pre-migration baseline.
+-- Record writer downtime, locking and recovery in each block.
+
+-- migration 0001: photo-metadata
+-- Pause photo and location writers. The ALTER can rebuild photos_awim and
+-- hold metadata locks. Each statement can be replayed after interruption.
+
+UPDATE photos_awim
+SET AzSource = NULLIF(LOWER(TRIM(AzSource)), ''),
+    ArtSource = NULLIF(LOWER(TRIM(ArtSource)), ''),
+    Orientation = NULLIF(LOWER(TRIM(Orientation)), ''),
+    RefTripodDirectionMoved = NULLIF(LOWER(TRIM(RefTripodDirectionMoved)), '')
+WHERE AzSource IS NOT NULL OR ArtSource IS NOT NULL
+   OR Orientation IS NOT NULL OR RefTripodDirectionMoved IS NOT NULL;
+
+ALTER TABLE photos_awim
+  ADD COLUMN IF NOT EXISTS CamFilenames LONGTEXT NULL
+    COMMENT 'JSON array of candidate image stems, reduced to the matched stem after tagging.',
+  MODIFY COLUMN AzSource ENUM('offset from reference object','celestial object in photo','direct from user') NULL,
+  MODIFY COLUMN ArtSource ENUM('direct from user','celestial object in photo') NULL,
+  MODIFY COLUMN Orientation ENUM('landscape','portrait','square') NULL,
+  MODIFY COLUMN RefTripodDirectionMoved ENUM('left','right') NULL
+    COMMENT 'Right adds and left subtracts from the snapped azimuth.',
+  CHANGE COLUMN IF EXISTS AzRefObjName AzRefObj_Name VARCHAR(100) NULL,
+  CHANGE COLUMN IF EXISTS AzRefObjAzType AzRefObj_Shape VARCHAR(100) NULL
+    COMMENT 'Reference shape determines the number of sides to snap to.',
+  CHANGE COLUMN IF EXISTS AzRefObjOrientation AzRefObj_OneSideActualAz DECIMAL(7,2) NULL
+    COMMENT 'Known azimuth of any one side of the reference object.',
+  CHANGE COLUMN IF EXISTS AzRefObjGuessAz AzRefObj_GuessAz DECIMAL(7,2) NULL
+    COMMENT 'Guessed azimuth of the side the camera was aligned to.',
+  CHANGE COLUMN IF EXISTS AzRefObjAdjAz AzRefObj_SnappedAz DECIMAL(7,2) NULL
+    COMMENT 'Reference azimuth after snapping the guess and before applying tripod movement.',
+  ADD COLUMN IF NOT EXISTS AzRefObj_Pt1Latitude DECIMAL(8,6) NULL,
+  ADD COLUMN IF NOT EXISTS AzRefObj_Pt1Longitude DECIMAL(9,6) NULL,
+  ADD COLUMN IF NOT EXISTS AzRefObj_Pt2Latitude DECIMAL(8,6) NULL,
+  ADD COLUMN IF NOT EXISTS AzRefObj_Pt2Longitude DECIMAL(9,6) NULL,
+  MODIFY COLUMN RefTripod1 DECIMAL(9,2) NULL,
+  MODIFY COLUMN RefTripod2 DECIMAL(9,2) NULL,
+  MODIFY COLUMN Azimuth DECIMAL(7,2) NULL COMMENT 'Resolved azimuth in degrees at the photo center.',
+  MODIFY COLUMN TZOffset DECIMAL(4,2) NULL COMMENT 'UTC offset in hours.',
+  MODIFY COLUMN Latitude DECIMAL(8,6) NULL,
+  MODIFY COLUMN Longitude DECIMAL(9,6) NULL,
+  MODIFY COLUMN Tilt DECIMAL(7,2) NULL DEFAULT 0,
+  MODIFY COLUMN DistanceFromCenter DECIMAL(11,2) NULL COMMENT 'Meters from the associated location center.',
+  MODIFY COLUMN TerrainElevation DECIMAL(9,1) NULL,
+  MODIFY COLUMN PhotoAGL DECIMAL(9,2) NULL,
+  MODIFY COLUMN PhotoMSL DECIMAL(9,1) NULL,
+  MODIFY COLUMN RefArt DECIMAL(7,2) NULL,
+  CHANGE COLUMN IF EXISTS RefAltDiff RefArtDiff DECIMAL(7,2) NULL,
+  MODIFY COLUMN Artifae DECIMAL(7,2) NULL COMMENT 'Angle above or below the horizon in degrees.',
+  MODIFY COLUMN awimTag LONGTEXT NULL COMMENT 'Serialized AWIM JSON payload.';
+
+UPDATE photos_awim
+SET CamFilenames = JSON_ARRAY(CamFilename)
+WHERE CamFilenames IS NULL AND NULLIF(TRIM(CamFilename), '') IS NOT NULL;
+
+-- Preserve the original coordinate text. Backfill decimal pairs where the
+-- text contains two in-range decimal numbers, with optional parentheses or brackets.
+SET @coordinate_pair = _utf8mb4'^[[:space:]]*[+-]?[0-9]{1,3}([.][0-9]+)?[[:space:]]*,[[:space:]]*[+-]?[0-9]{1,3}([.][0-9]+)?[[:space:]]*$' COLLATE utf8mb4_general_ci;
+UPDATE photos_awim AS photo
+JOIN (
+  SELECT photo_id,
+         MAX(CASE WHEN point_no = 1 THEN latitude END) AS latitude1,
+         MAX(CASE WHEN point_no = 1 THEN longitude END) AS longitude1,
+         MAX(CASE WHEN point_no = 2 THEN latitude END) AS latitude2,
+         MAX(CASE WHEN point_no = 2 THEN longitude END) AS longitude2
+  FROM (
+    SELECT photo_id, point_no,
+           CASE WHEN point_text REGEXP @coordinate_pair
+                THEN CAST(SUBSTRING_INDEX(point_text, ',', 1) AS DECIMAL(18,12)) END AS latitude,
+           CASE WHEN point_text REGEXP @coordinate_pair
+                THEN CAST(SUBSTRING_INDEX(point_text, ',', -1) AS DECIMAL(18,12)) END AS longitude
+    FROM (
+      SELECT photo_id, point_no,
+             TRIM(TRIM(LEADING '[' FROM TRIM(TRAILING ']' FROM
+               TRIM(LEADING '(' FROM TRIM(TRAILING ')' FROM TRIM(raw_point)))))) AS point_text
+      FROM (
+        SELECT photo_id, 1 AS point_no, AzRefObjLatLongPt1 AS raw_point FROM photos_awim
+        UNION ALL
+        SELECT photo_id, 2 AS point_no, AzRefObjLatLongPt2 AS raw_point FROM photos_awim
+      ) AS raw_coordinates
+    ) AS normalized_coordinates
+  ) AS parsed_coordinates
+  WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180
+  GROUP BY photo_id
+) AS coordinates ON coordinates.photo_id = photo.photo_id
+SET photo.AzRefObj_Pt1Latitude = COALESCE(photo.AzRefObj_Pt1Latitude, coordinates.latitude1),
+    photo.AzRefObj_Pt1Longitude = COALESCE(photo.AzRefObj_Pt1Longitude, coordinates.longitude1),
+    photo.AzRefObj_Pt2Latitude = COALESCE(photo.AzRefObj_Pt2Latitude, coordinates.latitude2),
+    photo.AzRefObj_Pt2Longitude = COALESCE(photo.AzRefObj_Pt2Longitude, coordinates.longitude2);
+-- end migration 0001

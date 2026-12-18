@@ -13,7 +13,7 @@ retaining separate runtime services:
 - `api/` — Node/Express public API, photo metadata access, and AWIM proxy.
 - `awim/` — Python calculations, FastAPI service, cache generation, and photo
   metadata workflows.
-- `api/db/schema.sql` — current shared MariaDB schema reference.
+- `api/db/schema.sql` — MariaDB baseline before tracked migrations.
 
 ## Local commands
 
@@ -55,6 +55,40 @@ Run the nightly cache manually from the AWIM directory with:
 cd awim
 python -m tv3clock.cache_runner
 ```
+
+## Database migrations
+
+Append each new migration block at the top of `api/db/migrations.sql`.
+The runner applies pending blocks in version order and records the last
+verified version in `database_meta.schema_version`. Keep applied blocks
+unchanged. On an empty development database, import the version-0
+`api/db/schema.sql` before running migrations. The baseline contains
+`DROP TABLE` statements and is for empty databases.
+
+On the server, run these commands from the deployed checkout:
+
+```bash
+npm --prefix api run db:plan
+npm --prefix api run db:migrate
+npm --prefix api run db:verify
+```
+
+The runner reads the database connection from `api/.env`. If the API user
+lacks DDL privileges and the server uses local MariaDB socket authentication,
+use the same Node script with explicit connection settings. For example:
+
+```bash
+sudo env MYSQL_DATABASE=awim MYSQL_USER=root MYSQL_PASSWORD= \
+  MYSQL_SOCKET=/run/mysqld/mysqld.sock "$(command -v node)" api/db/migrate.mjs --plan
+```
+
+Use `--apply` to migrate and `--verify` to verify with that connection.
+For migration 0001, make a restorable data backup and pause photo imports
+and cache jobs that update photo locations until verification finishes.
+The migration can rebuild `photos_awim` and hold metadata locks. It
+reports unfamiliar enum values before writing anything. If interrupted,
+rerun the migration after addressing the error. MariaDB can commit DDL
+before later statements complete.
 
 ## Project notes
 

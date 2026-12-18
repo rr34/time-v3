@@ -4,10 +4,13 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "check": "node --check index.js && node --check database.js",
+    "check": "node --check index.js && node --check database.js && node --check db/migrate.mjs",
     "test": "npm run check",
     "dev": "nodemon index.js",
-    "start": "node index.js"
+    "start": "node index.js",
+    "db:plan": "node db/migrate.mjs --plan",
+    "db:migrate": "node db/migrate.mjs",
+    "db:verify": "node db/migrate.mjs --verify"
   },
   "keywords": [],
   "author": "",

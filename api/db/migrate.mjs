@@ -1,0 +1,398 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import dotenv from "dotenv";
+import mysql from "mysql2/promise";
+
+const migrationStart = /^-- migration (\d{4,}): ([a-z0-9][a-z0-9-]*)$/;
+const migrationEnd = /^-- end migration (\d{4,})$/;
+
+function executableSql(text) {
+  return String(text)
+    .replace(/\/\*[\s\S]*?\*\//gu, "")
+    .replace(/--[^\n]*/gu, "")
+    .replace(/#[^\n]*/gu, "")
+    .trim();
+}
+
+export function parseMigrationLedger(source, filename = "migration ledger") {
+  const migrations = [];
+  let current = null;
+
+  for (const [index, rawLine] of String(source)
+    .replace(/^\uFEFF/u, "")
+    .replaceAll("\r\n", "\n")
+    .split("\n")
+    .entries()) {
+    const lineNumber = index + 1;
+    const start = migrationStart.exec(rawLine);
+    const end = migrationEnd.exec(rawLine);
+
+    if (start) {
+      if (current) {
+        throw new Error(`${filename}:${lineNumber}: migration ${current.versionLabel} has no end marker`);
+      }
+      current = {
+        version: Number.parseInt(start[1], 10),
+        versionLabel: start[1],
+        name: start[2],
+        startLine: lineNumber,
+        lines: [],
+      };
+      continue;
+    }
+
+    if (end) {
+      if (!current) throw new Error(`${filename}:${lineNumber}: unexpected migration end marker`);
+      if (end[1] !== current.versionLabel) {
+        throw new Error(
+          `${filename}:${lineNumber}: migration ${current.versionLabel} ends as ${end[1]}`,
+        );
+      }
+      const sql = current.lines.join("\n").trim();
+      if (!executableSql(sql)) {
+        throw new Error(`${filename}:${current.startLine}: migration ${current.versionLabel} is empty`);
+      }
+      migrations.push({
+        version: current.version,
+        versionLabel: current.versionLabel,
+        name: current.name,
+        label: `${current.versionLabel}:${current.name}`,
+        sql: `${sql}\n`,
+      });
+      current = null;
+      continue;
+    }
+
+    if (current) {
+      current.lines.push(rawLine);
+      continue;
+    }
+
+    if (rawLine.trim() && !rawLine.startsWith("--")) {
+      throw new Error(`${filename}:${lineNumber}: executable SQL appears outside a migration block`);
+    }
+  }
+
+  if (current) {
+    throw new Error(`${filename}:${current.startLine}: migration ${current.versionLabel} has no end marker`);
+  }
+
+  const versions = new Set();
+  for (const [index, migration] of migrations.entries()) {
+    if (versions.has(migration.version)) {
+      throw new Error(`${filename} contains duplicate migration version ${migration.version}`);
+    }
+    versions.add(migration.version);
+    if (index > 0 && migrations[index - 1].version <= migration.version) {
+      throw new Error(`${filename} migrations must be ordered newest first`);
+    }
+  }
+
+  return migrations.sort((left, right) => left.version - right.version);
+}
+
+export function validatePendingMigrations(migrations, currentVersion) {
+  if (!Number.isInteger(currentVersion) || currentVersion < 0) {
+    throw new Error(`Invalid current database schema version: ${currentVersion}`);
+  }
+  const latestVersion = migrations.at(-1)?.version;
+  if (latestVersion != null && currentVersion > latestVersion) {
+    throw new Error(
+      `Database schema version ${currentVersion} is newer than migration ledger version ${latestVersion}`,
+    );
+  }
+  const pending = migrations.filter(({ version }) => version > currentVersion);
+  let expectedVersion = currentVersion + 1;
+  for (const migration of pending) {
+    if (migration.version !== expectedVersion) {
+      throw new Error(
+        `Database schema version ${currentVersion} requires pending migration ${expectedVersion}, found ${migration.version}`,
+      );
+    }
+    expectedVersion += 1;
+  }
+  return pending;
+}
+
+export function splitMariaDbStatements(source, filename = "migration SQL") {
+  const statements = [];
+  let statement = "";
+  let quote = null;
+  let lineComment = false;
+  let blockComment = false;
+  let escaped = false;
+  const text = String(source).replaceAll("\r\n", "\n");
+
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    const next = text[index + 1];
+    statement += char;
+
+    if (lineComment) {
+      if (char === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (char === "*" && next === "/") {
+        statement += next;
+        index += 1;
+        blockComment = false;
+      }
+      continue;
+    }
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\" && quote !== "`") {
+        escaped = true;
+      } else if (char === quote) {
+        if (next === quote) {
+          statement += next;
+          index += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+
+    if ((char === "-" && next === "-" && /\s/u.test(text[index + 2] ?? "")) || char === "#") {
+      lineComment = true;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      statement += next;
+      index += 1;
+      blockComment = true;
+      continue;
+    }
+    if (char === "'" || char === "\"" || char === "`") {
+      quote = char;
+      continue;
+    }
+    if (char === ";") {
+      if (executableSql(statement)) statements.push(statement.trim());
+      statement = "";
+    }
+  }
+
+  if (quote) throw new Error(`${filename}: unterminated ${quote} quote`);
+  if (blockComment) throw new Error(`${filename}: unterminated block comment`);
+  if (executableSql(statement)) statements.push(statement.trim());
+  if (statements.some((sql) => /^DELIMITER\b/imu.test(executableSql(sql)))) {
+    throw new Error(`${filename}: DELIMITER and stored-program bodies are not supported`);
+  }
+  return statements;
+}
+
+const photoEnums = {
+  AzSource: ["offset from reference object", "celestial object in photo", "direct from user"],
+  ArtSource: ["direct from user", "celestial object in photo"],
+  Orientation: ["landscape", "portrait", "square"],
+  RefTripodDirectionMoved: ["left", "right"],
+};
+
+const photoColumnRenames = {
+  AzRefObjName: "AzRefObj_Name",
+  AzRefObjAzType: "AzRefObj_Shape",
+  AzRefObjOrientation: "AzRefObj_OneSideActualAz",
+  AzRefObjGuessAz: "AzRefObj_GuessAz",
+  AzRefObjAdjAz: "AzRefObj_SnappedAz",
+  RefAltDiff: "RefArtDiff",
+};
+
+const photoColumnTypes = {
+  CamFilenames: "longtext",
+  awimTag: "longtext",
+  AzRefObj_OneSideActualAz: "decimal(7,2)",
+  AzRefObj_GuessAz: "decimal(7,2)",
+  AzRefObj_SnappedAz: "decimal(7,2)",
+  AzRefObj_Pt1Latitude: "decimal(8,6)",
+  AzRefObj_Pt1Longitude: "decimal(9,6)",
+  AzRefObj_Pt2Latitude: "decimal(8,6)",
+  AzRefObj_Pt2Longitude: "decimal(9,6)",
+  Latitude: "decimal(8,6)",
+  Longitude: "decimal(9,6)",
+  TZOffset: "decimal(4,2)",
+  RefArtDiff: "decimal(7,2)",
+  ...Object.fromEntries(Object.entries(photoEnums).map(([column, values]) =>
+    [column, `enum(${values.map((value) => `'${value}'`).join(",")})`])),
+};
+
+async function currentVersion(connection) {
+  const [[metadata]] = await connection.query(`
+    SELECT COUNT(*) AS present FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'database_meta'
+  `);
+  if (!metadata.present) return 0;
+  const [[row]] = await connection.query("SELECT schema_version FROM database_meta WHERE singleton = 1");
+  return row?.schema_version ?? 0;
+}
+
+async function photoColumns(connection) {
+  const [rows] = await connection.query(`
+    SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, COLUMN_KEY AS column_key
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'photos_awim'
+  `);
+  return new Map(rows.map((row) => [row.name, row]));
+}
+
+async function preflightPhotos(connection) {
+  const columns = await photoColumns(connection);
+  const required = ["CamFilename", "Basename", "awimTag", "AzRefObjLatLongPt1", "AzRefObjLatLongPt2",
+    ...Object.keys(photoEnums)];
+  if (columns.get("photo_id")?.column_key !== "PRI" ||
+      required.some((column) => !columns.has(column))) {
+    throw new Error("photos_awim does not match the expected AWIM baseline.");
+  }
+  for (const [old, renamed] of Object.entries(photoColumnRenames)) {
+    if (columns.has(old) === columns.has(renamed)) {
+      throw new Error(`Expected either ${old} or ${renamed} in photos_awim.`);
+    }
+  }
+  for (const [column, allowed] of Object.entries(photoEnums)) {
+    const [rows] = await connection.query(
+      "SELECT DISTINCT LOWER(TRIM(??)) AS value FROM photos_awim WHERE ?? IS NOT NULL",
+      [column, column],
+    );
+    const unknown = rows.map(({ value }) => value).filter((value) => value && !allowed.includes(value));
+    if (unknown.length) throw new Error(`Unmapped photos_awim.${column} values: ${JSON.stringify(unknown)}`);
+  }
+}
+
+async function photoIdentity(connection) {
+  const [rows] = await connection.query(`
+    SELECT photo_id, Basename, SHA2(awimTag, 256) AS tag_hash
+    FROM photos_awim ORDER BY photo_id
+  `);
+  return rows;
+}
+
+async function verifyPhotos(connection) {
+  const columns = await photoColumns(connection);
+  for (const [column, type] of Object.entries(photoColumnTypes)) {
+    if (columns.get(column)?.type !== type) {
+      throw new Error(`Expected photos_awim.${column} to have type ${type}.`);
+    }
+  }
+  for (const [old, renamed] of Object.entries(photoColumnRenames)) {
+    if (columns.has(old) || !columns.has(renamed)) {
+      throw new Error(`Expected photos_awim.${old} to be renamed to ${renamed}.`);
+    }
+  }
+  const [filenames] = await connection.query(`
+    SELECT photo_id, CamFilenames FROM photos_awim
+    WHERE CamFilenames IS NOT NULL OR NULLIF(TRIM(CamFilename), '') IS NOT NULL
+  `);
+  for (const row of filenames) {
+    let names;
+    try {
+      names = JSON.parse(row.CamFilenames);
+    } catch {
+      throw new Error(`Invalid CamFilenames JSON for photo ${row.photo_id}.`);
+    }
+    if (!Array.isArray(names) || !names.length ||
+        names.some((name) => typeof name !== "string" || !name.trim())) {
+      throw new Error(`Expected a nonempty camera filename array for photo ${row.photo_id}.`);
+    }
+  }
+  const [[{ unmatched }]] = await connection.query(`
+    SELECT COUNT(*) AS unmatched FROM photos_awim
+    WHERE (NULLIF(TRIM(AzRefObjLatLongPt1), '') IS NOT NULL
+           AND (AzRefObj_Pt1Latitude IS NULL OR AzRefObj_Pt1Longitude IS NULL))
+       OR (NULLIF(TRIM(AzRefObjLatLongPt2), '') IS NOT NULL
+           AND (AzRefObj_Pt2Latitude IS NULL OR AzRefObj_Pt2Longitude IS NULL))
+  `);
+  if (unmatched) {
+    console.warn(`${unmatched} photo(s) have reference coordinates that remain in the original text columns.`);
+  }
+}
+
+async function migrate(mode) {
+  dotenv.config({ path: fileURLToPath(new URL("../.env", import.meta.url)) });
+  const env = process.env;
+  const database = env.MYSQL_DATABASE;
+  if (!database || !env.MYSQL_USER) throw new Error("Set MYSQL_DATABASE and MYSQL_USER before running migrations.");
+
+  const filename = fileURLToPath(new URL("./migrations.sql", import.meta.url));
+  const migrations = parseMigrationLedger(readFileSync(filename, "utf8"), filename);
+  if (!migrations.length) throw new Error("The migration ledger is empty.");
+
+  const connection = await mysql.createConnection({
+    database,
+    user: env.MYSQL_USER,
+    password: env.MYSQL_PASSWORD,
+    socketPath: env.MYSQL_SOCKET || undefined,
+    host: env.MYSQL_HOST || "localhost",
+    port: env.MYSQL_PORT ? Number(env.MYSQL_PORT) : 3306,
+  });
+  try {
+    const [[{ acquired }]] = await connection.query(
+      "SELECT GET_LOCK(CONCAT('time-v3:', SHA2(?, 224)), 10) AS acquired", [database],
+    );
+    if (acquired !== 1) throw new Error("Could not acquire the AWIM migration lock.");
+    await connection.query("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'STRICT_ALL_TABLES')");
+    await connection.query("SET SESSION lock_wait_timeout = 30");
+
+    const version = await currentVersion(connection);
+    const pending = validatePendingMigrations(migrations, version);
+    console.log(`Database ${database} is at schema version ${version}.`);
+
+    if (mode === "--verify") {
+      if (pending.length) throw new Error("There are pending migrations.");
+      await verifyPhotos(connection);
+      console.log("Photo metadata verified.");
+      return;
+    }
+
+    for (const migration of pending) {
+      if (migration.version === 1) await preflightPhotos(connection);
+      console.log(`${mode === "--plan" ? "Pending" : "Applying"} ${migration.label}`);
+      if (mode === "--plan") continue;
+
+      const before = migration.version === 1 ? await photoIdentity(connection) : null;
+      for (const statement of splitMariaDbStatements(migration.sql, migration.label)) {
+        try {
+          await connection.query(statement);
+        } catch (error) {
+          throw new Error(`${migration.label} failed at: ${executableSql(statement).split("\n")[0]}\n${error.message}`);
+        }
+      }
+      if (migration.version === 1) {
+        await verifyPhotos(connection);
+        if (!isDeepStrictEqual(before, await photoIdentity(connection))) {
+          throw new Error("Photo IDs, Basenames, or AWIM payloads changed during the migration.");
+        }
+      }
+      await connection.query(`
+        CREATE TABLE IF NOT EXISTS database_meta (
+          singleton TINYINT NOT NULL PRIMARY KEY CHECK (singleton = 1),
+          schema_version INT UNSIGNED NOT NULL
+        )
+      `);
+      await connection.query(`
+        INSERT INTO database_meta (singleton, schema_version) VALUES (1, ?)
+        ON DUPLICATE KEY UPDATE schema_version = VALUES(schema_version)
+      `, [migration.version]);
+      console.log(`Recorded version ${migration.version}.`);
+    }
+    if (!pending.length) console.log("No pending migrations.");
+  } finally {
+    await connection.end();
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const mode = process.argv[2] ?? "--apply";
+  if (!["--apply", "--plan", "--verify"].includes(mode) || process.argv.length > 3) {
+    console.error("Usage: node db/migrate.mjs [--apply|--plan|--verify]");
+    process.exitCode = 1;
+  } else {
+    migrate(mode).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  }
+}

@@ -320,25 +320,21 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 		image_dimensions = list(image.size)
 
 
-	if 'some user selection variable' == 'try camera gps': # todo: use GPS from camera if present, usually not in my case.
-		gps_location = metadata_tools.GPS_location_from_metadata(metadata_dict)
-		AWIMtag_dictionary['awim Location Coordinates'] = gps_location
-		AWIMtag_dictionary['awim Location Coordinates Source'] = 'Camera GPS'
-	elif True: # use location from the photoshoot dictionary
-		latlng = photoshoot_dictionary['LatLong'].split(',')
-		latlng = [float(latlng[0]), float(latlng[1])]
-		AWIMtag_dictionary['awim Location Coordinates'] = latlng
-		AWIMtag_dictionary['awim Location Coordinates Source'] = 'Photoshoot Data'
+	AWIMtag_dictionary['awim Location Coordinates'] = [
+		float(photoshoot_dictionary['Latitude']),
+		float(photoshoot_dictionary['Longitude']),
+	]
+	AWIMtag_dictionary['awim Location Coordinates Source'] = 'Photoshoot Data'
 
-	AWIMtag_dictionary['awim Location MSL'] = photoshoot_dictionary['PhotoMSL'] # todo: check for GPS MSL
-	AWIMtag_dictionary['awim Location MSL Source'] = 'Photoshoot Data'
-
-	AWIMtag_dictionary['awim Location Terrain Elevation'] = photoshoot_dictionary['TerrainElevation']
-	AWIMtag_dictionary['awim Location Terrain Elevation Source'] = 'Photoshoot Data'
-
-	AWIMtag_dictionary['awim Location AGL'] = photoshoot_dictionary['PhotoAGL'] # todo: use to compare MSL and terrain elevation
+	for tag_field, column in (
+		('awim Location MSL', 'PhotoMSL'),
+		('awim Location Terrain Elevation', 'TerrainElevation'),
+		('awim Location AGL', 'PhotoAGL'),
+	):
+		value = photoshoot_dictionary[column]
+		AWIMtag_dictionary[tag_field] = float(value) if value is not None else None
+		AWIMtag_dictionary[f'{tag_field} Source'] = 'Photoshoot Data'
 	AWIMtag_dictionary['awim Location AGL Description'] = photoshoot_dictionary['PhotoAGLDescription']
-	AWIMtag_dictionary['awim Location AGL Source'] = 'Photoshoot Data'
 
 	datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(metadata_dict)
 	camtime_adjustment = photoshoot_dictionary['CamTimeError']
@@ -362,70 +358,53 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 	AWIMtag_dictionary['awim Pixels Model xpx_coeffs'] = cam_AWIMtag_dictionary['awim Pixels Model xpx_coeffs']
 	AWIMtag_dictionary['awim Pixels Model ypx_coeffs'] = cam_AWIMtag_dictionary['awim Pixels Model ypx_coeffs']
 
-	img_orientation = photoshoot_dictionary['Orientation']
 	az_source = photoshoot_dictionary['AzSource']
 	art_source = photoshoot_dictionary['ArtSource']
-	artifae_set_already = False
 
-	# Az option 1 ... of several
 	if az_source == 'offset from reference object':
-		source_str = 'Azimuth adjustment from reference using tripod readings.'
-		guess_az = photoshoot_dictionary['AzRefObjGuessAz'] # this is the guess of which reference object side was used, NOT of the photo direction
-		obj_type = photoshoot_dictionary['AzRefObjAzType']
-		obj_orientation = photoshoot_dictionary['AzRefObjOrientation']
-		if obj_type == 'rectangle':
-			source_str += ' Reference was a rectangular object of known azimuth.'
-			obj_sides = 4
-		elif obj_type == 'line':
-			source_str += ' Reference was a line of known azimuth.'
-			obj_sides = 2
-		elif obj_type == 'triangle':
-			source_str += ' Reference was an equilateral triangle of known azimuth.'
-			obj_sides = 3
-		elif obj_type == 'pentagon':
-			source_str += ' Reference was an equilateral pentagon of known azimuth.'
-			obj_sides = 5
-		elif obj_type == 'lat long coordinates':
-			source_str += ' Reference was a line defined by two lat long coordinates.'
-			obj_sides = 4 # use 4 here because even though it's a line, I'm going to orient parallel or perpendicular to the line
-			latlng1 = photoshoot_dictionary['AzRefObjLatLongPt1']
-			latlng2 = photoshoot_dictionary['AzRefObjLatLongPt2']
-			obj_orientation = 0.0 # TODO: get reference line orientation from two lat long coordinates
-		obj_az = awimlib.closest_to_x_sides(guess_az, obj_orientation, obj_sides) # adjusts guess azimuth to the actual measured azimuth of the object using a close-enough guess
+		shape = (photoshoot_dictionary['AzRefObj_Shape'] or '').strip().lower()
+		if shape == 'lat long coordinates':
+			lat1, lon1, lat2, lon2 = (
+				math.radians(float(photoshoot_dictionary[column]))
+				for column in ('AzRefObj_Pt1Latitude', 'AzRefObj_Pt1Longitude',
+				               'AzRefObj_Pt2Latitude', 'AzRefObj_Pt2Longitude')
+			)
+			delta_lon = lon2 - lon1
+			east = math.sin(delta_lon) * math.cos(lat2)
+			north = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(delta_lon)
+			if math.hypot(east, north) < 1e-12:
+				raise ValueError('The reference coordinates do not define a bearing.')
+			one_side_actual_az = math.degrees(math.atan2(east, north)) % 360
+			dev_dict['AzRefObj_OneSideActualAz'] = one_side_actual_az
+			side_count = 2
+		else:
+			sides_by_shape = {'rectangle': 4, 'square': 4, 'line': 2, 'triangle': 3, 'pentagon': 5}
+			if shape not in sides_by_shape:
+				raise ValueError(f'Unsupported azimuth reference shape: {shape!r}.')
+			side_count = sides_by_shape[shape]
+			one_side_actual_az = float(photoshoot_dictionary['AzRefObj_OneSideActualAz'])
 
-		# adjust the photo azimuth from the reference azimuth using tripod readings
-		tripod1 = photoshoot_dictionary['RefTripod1']
-		tripod2 = photoshoot_dictionary['RefTripod2']
-		angle_moved = abs(tripod2 - tripod1)
+		guess_az = float(photoshoot_dictionary['AzRefObj_GuessAz'])
+		snapped_az = awimlib.closest_to_x_sides(guess_az, one_side_actual_az, side_count) % 360
+		dev_dict['AzRefObj_SnappedAz'] = snapped_az
 		tripod_direction = photoshoot_dictionary['RefTripodDirectionMoved']
-		if tripod_direction == 'left':
-			sign = -1
-		elif tripod_direction == 'right':
-			sign = 1
-		azimuth = obj_az + sign*angle_moved
-		azimuth = (azimuth + 360) % 360
-		dev_dict['AzRefObjAdjAz'] = obj_az
-	# Az option 2 ... TODO
-	elif az_source == 'celestial object in photo':
-		source_str = 'Azimuth from celestial object in photo.' # TODO name the celestial object in this string.
-		azimuth = 0.0
-		if art_source == 'celestial object in photo':
-			source_str += ' Artifae also from same celestial object in photo.'
-			artifae = 0.0
-			artifae_set_already = True
-		# if AWIMtag_dictionary['awim Azimuth Artifae Source'] == 'from known px':
-		# 	if isinstance(known_px_azart, str):
-		# 		ref_azart_source = 'From celestial object in photo: ' + known_px_azart
-		# 		known_px_azart = astropytools.get_AzArt(AWIMtag_dictionary, known_px_azart)
+		if tripod_direction not in ('left', 'right'):
+			raise ValueError('Tripod direction must be left or right.')
+		tripod1 = float(photoshoot_dictionary['RefTripod1'])
+		tripod2 = float(photoshoot_dictionary['RefTripod2'])
+		sign = 1 if tripod_direction == 'right' else -1
+		azimuth = (snapped_az + sign * abs(tripod2 - tripod1)) % 360
+		source_str = f'Azimuth adjustment from {shape} reference using tripod readings.'
+	elif az_source in ('direct from user', 'celestial object in photo') and photoshoot_dictionary['Azimuth'] is not None:
+		azimuth = float(photoshoot_dictionary['Azimuth'])
+		source_str = f'Azimuth from {az_source}.'
+	else:
+		raise ValueError(f'No usable azimuth for source {az_source!r}.')
 
-		# 	ref_azart = ref_px_from_known_px(AWIMtag_dictionary, known_px, known_px_azart)
-		# AWIMtag_dictionary['awim Ref Pixel Azimuth Artifae'] = ref_azart.round(round_digits['degrees'])
-		# AWIMtag_dictionary['awim Ref Pixel Azimuth Artifae Source'] = ref_azart_source
-		pass
-
-	if not artifae_set_already and art_source == 'direct from user':
-		artifae = photoshoot_dictionary['Artifae']
-		source_str += ' Artifae direct from user measurement.'
+	if art_source not in ('direct from user', 'celestial object in photo') or photoshoot_dictionary['Artifae'] is None:
+		raise ValueError(f'No usable artifae for source {art_source!r}.')
+	artifae = float(photoshoot_dictionary['Artifae'])
+	source_str += f' Artifae from {art_source}.'
 
 	azart = [azimuth, artifae]
 	AWIMtag_dictionary['awim Ref Pixel Azimuth Artifae'] = azart
@@ -451,7 +430,8 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 	image_location = AWIMtag_dictionary['awim Location Coordinates']
 	grid_RADecs = astropytools.AzArts_to_RADecs(image_location, image_moment, grid_azarts)
 	AWIMtag_dictionary['awim Grid RA Dec'] = grid_RADecs.tolist()
-	AWIMtag_dictionary['DB id'] = photoshoot_dictionary['id']
+	AWIMtag_dictionary['awim DB id'] = photoshoot_dictionary['photo_id']
+	AWIMtag_dictionary['DB id'] = photoshoot_dictionary['photo_id']  # Legacy tag key
 
 	AWIMtag_dictionary = formatters.round_AWIMtag(AWIMtag_dictionary)
 
