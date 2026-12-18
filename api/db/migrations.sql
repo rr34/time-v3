@@ -2,6 +2,18 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0002: remove-legacy-photo-fields
+-- Pause legacy photo imports during apply. The ALTER takes a metadata lock.
+-- The runner checks that populated coordinates and filenames have current
+-- representations before dropping the old columns. Take a data backup first.
+-- The DROP can be replayed after an interruption.
+
+ALTER TABLE photos_awim
+  DROP COLUMN IF EXISTS CamFilename,
+  DROP COLUMN IF EXISTS AzRefObjLatLongPt1,
+  DROP COLUMN IF EXISTS AzRefObjLatLongPt2;
+-- end migration 0002
+
 -- migration 0001: photo-metadata
 -- Pause photo and location writers. The ALTER can rebuild photos_awim and
 -- hold metadata locks. Each statement can be replayed after interruption.

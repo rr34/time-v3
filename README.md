@@ -56,39 +56,158 @@ cd awim
 python -m tv3clock.cache_runner
 ```
 
-## Database migrations
+## Production updates
 
-Append each new migration block at the top of `api/db/migrations.sql`.
-The runner applies pending blocks in version order and records the last
-verified version in `database_meta.schema_version`. Keep applied blocks
-unchanged. On an empty development database, import the version-0
-`api/db/schema.sql` before running migrations. The baseline contains
-`DROP TABLE` statements and is for empty databases.
+Run these commands as `nate` on `hwsrv-1263600`. The live checkout is
+`/srv/time-v3-astroclock4`. Nginx serves `client/dist`, PM2 runs
+`tv3clock-api`, and systemd runs `awim.service`. Keep the production `.env`
+files, AWIM virtualenv, and `api/public/clockimages/` in this checkout.
 
-On the server, run these commands from the deployed checkout:
+### Pull and check the release
 
 ```bash
-npm --prefix api run db:plan
-npm --prefix api run db:migrate
-npm --prefix api run db:verify
+(
+  set -eu
+  cd /srv/time-v3-astroclock4
+  git status --short
+  previous_commit=$(git rev-parse HEAD)
+  git pull --ff-only origin trunk
+  git log -1 --oneline
+  git diff --name-only "$previous_commit" HEAD
+
+  npm --prefix api ci --omit=dev
+  npm --prefix api test
+)
 ```
 
-The runner reads the database connection from `api/.env`. If the API user
-lacks DDL privileges and the server uses local MariaDB socket authentication,
-use the same Node script with explicit connection settings. For example:
+For an update without a pending migration, continue to the build and restart
+commands. If the update includes a migration, run the database commands first.
+
+### Apply a database migration
+
+Check the migration block in `api/db/migrations.sql` for writer downtime and
+recovery instructions. Pause the affected writers while taking the backup and
+applying the migration. For `0001`, that means photo imports and cache runs
+that can update photo locations. If a migration calls for taking the serving
+processes offline, use `pm2 stop tv3clock-api` and
+`sudo systemctl stop awim.service` before applying it.
+
+This block uses the server's local MariaDB socket. It stops before the backup
+if the preflight finds a problem, and prints the backup path before applying
+any pending schema changes.
 
 ```bash
-sudo env MYSQL_DATABASE=awim MYSQL_USER=root MYSQL_PASSWORD= \
-  MYSQL_SOCKET=/run/mysqld/mysqld.sock "$(command -v node)" api/db/migrate.mjs --plan
+(
+  set -eu
+  umask 077
+  cd /srv/time-v3-astroclock4
+
+  node_bin=$(command -v node)
+  socket_path=$(sudo mariadb -Nse 'SELECT @@socket')
+  migrate() {
+    sudo env MYSQL_DATABASE=awim MYSQL_USER=root MYSQL_PASSWORD= \
+      MYSQL_SOCKET="$socket_path" "$node_bin" api/db/migrate.mjs "$@"
+  }
+
+  migrate --plan
+
+  backup=$(mktemp "$HOME/awim-before-migration.XXXXXX.sql")
+  sudo mariadb-dump --single-transaction --quick --routines --events awim > "$backup"
+  test -s "$backup"
+  printf 'Backup saved to %s\n' "$backup"
+
+  migrate --apply
+  migrate --verify
+)
 ```
 
-Use `--apply` to migrate and `--verify` to verify with that connection.
-For migration 0001, make a restorable data backup and pause photo imports
-and cache jobs that update photo locations until verification finishes.
-The migration can rebuild `photos_awim` and hold metadata locks. It
-reports unfamiliar enum values before writing anything. If interrupted,
-rerun the migration after addressing the error. MariaDB can commit DDL
-before later statements complete.
+For a connection using the credentials in `api/.env`, the equivalent commands
+are `npm --prefix api run db:plan`, `npm --prefix api run db:migrate`, and
+`npm --prefix api run db:verify`. Take the same data backup before applying.
+If apply or verify fails, resolve the error before resuming the affected writers
+or starting the updated services. MariaDB can commit DDL before later
+statements complete. Follow the migration block's recovery instructions.
+
+### Build and restart the changed components
+
+Rebuild the client if its code, dependencies, or `client/.env` changed.
+Nginx serves the build as soon as it is in `client/dist`.
+
+```bash
+(
+  set -eu
+  cd /srv/time-v3-astroclock4
+  npm --prefix client ci --include=dev
+  npm --prefix client run build
+)
+```
+
+Run the PM2 restart if the Node API, its dependencies, or `api/.env` changed,
+or if you stopped it for the migration.
+
+```bash
+pm2 restart tv3clock-api
+pm2 status tv3clock-api
+pm2 logs tv3clock-api --lines 50 --nostream
+```
+
+If `awim/requirements.txt` changed, stop AWIM before updating the live virtualenv.
+Restart AWIM after changes to its code, dependencies, or `awim/.env`, or if
+you stopped it for the migration.
+
+```bash
+# Run this block only when Python dependencies changed.
+(
+  set -eu
+  cd /srv/time-v3-astroclock4
+  sudo systemctl stop awim.service
+  awim/.venv/bin/python -m pip install -r awim/requirements.txt
+)
+```
+
+```bash
+sudo systemctl restart awim.service
+systemctl status awim.service --no-pager
+sudo journalctl -u awim.service -n 50 --no-pager
+```
+
+### Verify the live clock
+
+Set `CLOCK_SLUG` to a known clock `GroupSlug` to verify that clock. With no
+slug the check uses group `1`, the same fallback as the web clock.
+
+```bash
+(
+  set -euo pipefail
+  curl -fsS -o /dev/null -w 'Clock site HTTP %{http_code}\n' https://timev3.com/
+  curl -fsS -o /dev/null -w 'AWIM HTTP %{http_code}\n' \
+    https://awim.timev3tech.com/openapi.json
+  gallery_query=$(node -e '
+    const slug = process.argv[1];
+    console.log(JSON.stringify(slug ? { group_slug: slug } : { group_id: 1 }));
+  ' "${CLOCK_SLUG:-}")
+  curl -fsS -H 'Content-Type: application/json' \
+    -d "$gallery_query" \
+    https://timev3.com/api/getimageslist/query |
+    node -e '
+      const photos = JSON.parse(require("node:fs").readFileSync(0));
+      const count = Object.keys(photos).length;
+      console.log(`Gallery photos: ${count}`);
+      if (count === 0) process.exitCode = 1;
+    '
+)
+```
+
+Open the clock in a browser and check that the clock strings and photo
+overlays render. The gallery query exercises the Node-to-MariaDB path.
+
+### Maintain the migration ledger
+
+Add new blocks at the top of `api/db/migrations.sql`. The runner applies
+pending blocks in version order and records the last verified version in
+`database_meta.schema_version`. Keep applied blocks unchanged. On an empty
+development database, import the version-0 `api/db/schema.sql` before running
+migrations. The baseline contains `DROP TABLE` statements.
 
 ## Project notes
 

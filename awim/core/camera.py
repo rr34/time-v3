@@ -310,6 +310,17 @@ def generate_camera_AWIM_from_calibration(calibration_image_path, calibration_fi
 	return cam_AWIMtag, filename
 
 
+def _photo_coordinates(photo, latitude_column, longitude_column):
+	latitude = photo[latitude_column]
+	longitude = photo[longitude_column]
+	if latitude is None or longitude is None:
+		raise ValueError(f"Photo {photo['photo_id']} requires {latitude_column} and {longitude_column}.")
+	coordinates = float(latitude), float(longitude)
+	if not (-90 <= coordinates[0] <= 90 and -180 <= coordinates[1] <= 180):
+		raise ValueError(f"Photo {photo['photo_id']} has out-of-range {latitude_column}/{longitude_column}.")
+	return coordinates
+
+
 def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary):
 	# AWIMtag_dictionary['Location'] = [40.298648, -83.055772] # Time v3 Technology shop default for now.
 	# tz = 'US/Eastern'
@@ -320,10 +331,9 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 		image_dimensions = list(image.size)
 
 
-	AWIMtag_dictionary['awim Location Coordinates'] = [
-		float(photoshoot_dictionary['Latitude']),
-		float(photoshoot_dictionary['Longitude']),
-	]
+	AWIMtag_dictionary['awim Location Coordinates'] = list(
+		_photo_coordinates(photoshoot_dictionary, 'Latitude', 'Longitude')
+	)
 	AWIMtag_dictionary['awim Location Coordinates Source'] = 'Photoshoot Data'
 
 	for tag_field, column in (
@@ -364,11 +374,10 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 	if az_source == 'offset from reference object':
 		shape = (photoshoot_dictionary['AzRefObj_Shape'] or '').strip().lower()
 		if shape == 'lat long coordinates':
-			lat1, lon1, lat2, lon2 = (
-				math.radians(float(photoshoot_dictionary[column]))
-				for column in ('AzRefObj_Pt1Latitude', 'AzRefObj_Pt1Longitude',
-				               'AzRefObj_Pt2Latitude', 'AzRefObj_Pt2Longitude')
-			)
+			point1 = _photo_coordinates(photoshoot_dictionary, 'AzRefObj_Pt1Latitude', 'AzRefObj_Pt1Longitude')
+			point2 = _photo_coordinates(photoshoot_dictionary, 'AzRefObj_Pt2Latitude', 'AzRefObj_Pt2Longitude')
+			lat1, lon1 = map(math.radians, point1)
+			lat2, lon2 = map(math.radians, point2)
 			delta_lon = lon2 - lon1
 			east = math.sin(delta_lon) * math.cos(lat2)
 			north = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(delta_lon)

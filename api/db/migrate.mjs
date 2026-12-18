@@ -231,6 +231,13 @@ const photoColumnTypes = {
     [column, `enum(${values.map((value) => `'${value}'`).join(",")})`])),
 };
 
+const legacyReferencePoints = [
+  ["AzRefObjLatLongPt1", "AzRefObj_Pt1Latitude", "AzRefObj_Pt1Longitude"],
+  ["AzRefObjLatLongPt2", "AzRefObj_Pt2Latitude", "AzRefObj_Pt2Longitude"],
+];
+
+const removedPhotoColumns = ["CamFilename", ...legacyReferencePoints.map(([column]) => column)];
+
 async function currentVersion(connection) {
   const [[metadata]] = await connection.query(`
     SELECT COUNT(*) AS present FROM information_schema.TABLES
@@ -275,15 +282,46 @@ async function preflightPhotos(connection) {
   if (unmapped.length) throw new Error(`Unmapped photo metadata values:\n${unmapped.join("\n")}`);
 }
 
-async function photoIdentity(connection) {
+async function preflightPhotoCleanup(connection) {
+  const columns = await verifyPhotos(connection, 1);
+  const decimal = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/u;
+  const halfMicrodegree = 0.00000050001;
+  const issues = [];
+  for (const [legacy, latitude, longitude] of legacyReferencePoints) {
+    if (!columns.has(legacy)) continue;
+    const [rows] = await connection.query(`
+      SELECT photo_id, ?? AS legacy_point, ?? AS latitude, ?? AS longitude
+      FROM photos_awim WHERE ?? IS NOT NULL
+    `, [legacy, latitude, longitude, legacy]);
+    const missing = rows.filter(({ legacy_point, latitude: lat, longitude: lon }) => {
+      const legacyValue = legacy_point.trim();
+      if (!legacyValue) return false;
+      const coordinates = legacyValue.replace(/^(?:\(|\[)|(?:\)|\])$/gu, "").split(",")
+        .map((coordinate) => coordinate.trim());
+      if (coordinates.length !== 2 || !coordinates.every((value) => decimal.test(value))) return true;
+      const [oldLat, oldLon] = coordinates.map(Number);
+      return lat === null || lon === null || Math.abs(oldLat) > 90 || Math.abs(oldLon) > 180 ||
+        Math.abs(oldLat - Number(lat)) > halfMicrodegree || Math.abs(oldLon - Number(lon)) > halfMicrodegree;
+    });
+    if (missing.length) {
+      issues.push(`Copy or reconcile ${legacy} into ${latitude}/${longitude} for photo_id(s): ${missing.map(({ photo_id }) => photo_id).join(", ")}.`);
+    }
+  }
+  if (issues.length) throw new Error(issues.join("\n"));
+}
+
+async function photoIdentity(connection, version) {
+  const fieldsPreservedByCleanup = version === 2 ? `,
+      CamFilenames, Latitude, Longitude, AzRefObj_Pt1Latitude, AzRefObj_Pt1Longitude,
+      AzRefObj_Pt2Latitude, AzRefObj_Pt2Longitude` : "";
   const [rows] = await connection.query(`
-    SELECT photo_id, Basename, SHA2(awimTag, 256) AS tag_hash
+    SELECT photo_id, Basename, SHA2(awimTag, 256) AS tag_hash${fieldsPreservedByCleanup}
     FROM photos_awim ORDER BY photo_id
   `);
   return rows;
 }
 
-async function verifyPhotos(connection) {
+async function verifyPhotos(connection, version) {
   const columns = await photoColumns(connection);
   for (const [column, type] of Object.entries(photoColumnTypes)) {
     if (columns.get(column)?.type !== type) {
@@ -295,9 +333,14 @@ async function verifyPhotos(connection) {
       throw new Error(`Expected photos_awim.${old} to be renamed to ${renamed}.`);
     }
   }
+  if (version >= 2) {
+    const remaining = removedPhotoColumns.filter((column) => columns.has(column));
+    if (remaining.length) throw new Error(`Legacy columns are still present in photos_awim: ${remaining.join(", ")}.`);
+  }
   const [filenames] = await connection.query(`
     SELECT photo_id, CamFilenames FROM photos_awim
-    WHERE CamFilenames IS NOT NULL OR NULLIF(TRIM(CamFilename), '') IS NOT NULL
+    WHERE CamFilenames IS NOT NULL
+    ${columns.has("CamFilename") ? "OR NULLIF(TRIM(CamFilename), '') IS NOT NULL" : ""}
   `);
   for (const row of filenames) {
     let names;
@@ -311,16 +354,7 @@ async function verifyPhotos(connection) {
       throw new Error(`Expected a nonempty camera filename array for photo ${row.photo_id}.`);
     }
   }
-  const [[{ unmatched }]] = await connection.query(`
-    SELECT COUNT(*) AS unmatched FROM photos_awim
-    WHERE (NULLIF(TRIM(AzRefObjLatLongPt1), '') IS NOT NULL
-           AND (AzRefObj_Pt1Latitude IS NULL OR AzRefObj_Pt1Longitude IS NULL))
-       OR (NULLIF(TRIM(AzRefObjLatLongPt2), '') IS NOT NULL
-           AND (AzRefObj_Pt2Latitude IS NULL OR AzRefObj_Pt2Longitude IS NULL))
-  `);
-  if (unmatched) {
-    console.warn(`${unmatched} photo(s) have reference coordinates that remain in the original text columns.`);
-  }
+  return columns;
 }
 
 async function migrate(mode) {
@@ -355,17 +389,20 @@ async function migrate(mode) {
 
     if (mode === "--verify") {
       if (pending.length) throw new Error("There are pending migrations.");
-      await verifyPhotos(connection);
+      await verifyPhotos(connection, version);
       console.log("Photo metadata verified.");
       return;
     }
 
     for (const migration of pending) {
       if (migration.version === 1) await preflightPhotos(connection);
+      if (migration.version === 2 && (mode !== "--plan" || version >= 1)) {
+        await preflightPhotoCleanup(connection);
+      }
       console.log(`${mode === "--plan" ? "Pending" : "Applying"} ${migration.label}`);
       if (mode === "--plan") continue;
 
-      const before = migration.version === 1 ? await photoIdentity(connection) : null;
+      const before = migration.version <= 2 ? await photoIdentity(connection, migration.version) : null;
       for (const statement of splitMariaDbStatements(migration.sql, migration.label)) {
         try {
           await connection.query(statement);
@@ -373,10 +410,10 @@ async function migrate(mode) {
           throw new Error(`${migration.label} failed at: ${executableSql(statement).split("\n")[0]}\n${error.message}`);
         }
       }
-      if (migration.version === 1) {
-        await verifyPhotos(connection);
-        if (!isDeepStrictEqual(before, await photoIdentity(connection))) {
-          throw new Error("Photo IDs, Basenames, or AWIM payloads changed during the migration.");
+      if (before) {
+        await verifyPhotos(connection, migration.version);
+        if (!isDeepStrictEqual(before, await photoIdentity(connection, migration.version))) {
+          throw new Error("Preserved photo metadata changed during the migration.");
         }
       }
       await connection.query(`
