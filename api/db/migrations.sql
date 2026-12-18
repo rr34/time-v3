@@ -17,7 +17,11 @@ WHERE AzSource IS NOT NULL OR ArtSource IS NOT NULL
 ALTER TABLE photos_awim
   ADD COLUMN IF NOT EXISTS CamFilenames LONGTEXT NULL
     COMMENT 'JSON array of candidate image stems, reduced to the matched stem after tagging.',
-  MODIFY COLUMN AzSource ENUM('offset from reference object','celestial object in photo','direct from user') NULL,
+  MODIFY COLUMN AzSource ENUM(
+    'offset from reference object', 'celestial object in photo', 'direct from user',
+    'known camera latlong and pixel coords of point-in-photo with latlong',
+    'known azimuth to pixel in photo'
+  ) NULL,
   MODIFY COLUMN ArtSource ENUM('direct from user','celestial object in photo') NULL,
   MODIFY COLUMN Orientation ENUM('landscape','portrait','square') NULL,
   MODIFY COLUMN RefTripodDirectionMoved ENUM('left','right') NULL

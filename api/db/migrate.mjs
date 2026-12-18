@@ -187,7 +187,13 @@ export function splitMariaDbStatements(source, filename = "migration SQL") {
 }
 
 const photoEnums = {
-  AzSource: ["offset from reference object", "celestial object in photo", "direct from user"],
+  AzSource: [
+    "offset from reference object",
+    "celestial object in photo",
+    "direct from user",
+    "known camera latlong and pixel coords of point-in-photo with latlong",
+    "known azimuth to pixel in photo",
+  ],
   ArtSource: ["direct from user", "celestial object in photo"],
   Orientation: ["landscape", "portrait", "square"],
   RefTripodDirectionMoved: ["left", "right"],
@@ -252,14 +258,16 @@ async function preflightPhotos(connection) {
       throw new Error(`Expected either ${old} or ${renamed} in photos_awim.`);
     }
   }
+  const unmapped = [];
   for (const [column, allowed] of Object.entries(photoEnums)) {
     const [rows] = await connection.query(
       "SELECT DISTINCT LOWER(TRIM(??)) AS value FROM photos_awim WHERE ?? IS NOT NULL",
       [column, column],
     );
     const unknown = rows.map(({ value }) => value).filter((value) => value && !allowed.includes(value));
-    if (unknown.length) throw new Error(`Unmapped photos_awim.${column} values: ${JSON.stringify(unknown)}`);
+    if (unknown.length) unmapped.push(`photos_awim.${column}: ${JSON.stringify(unknown)}`);
   }
+  if (unmapped.length) throw new Error(`Unmapped photo metadata values:\n${unmapped.join("\n")}`);
 }
 
 async function photoIdentity(connection) {

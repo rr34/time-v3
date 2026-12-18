@@ -395,7 +395,12 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 		sign = 1 if tripod_direction == 'right' else -1
 		azimuth = (snapped_az + sign * abs(tripod2 - tripod1)) % 360
 		source_str = f'Azimuth adjustment from {shape} reference using tripod readings.'
-	elif az_source in ('direct from user', 'celestial object in photo') and photoshoot_dictionary['Azimuth'] is not None:
+	elif az_source in (
+		'direct from user',
+		'celestial object in photo',
+		'known camera latlong and pixel coords of point-in-photo with latlong',
+		'known azimuth to pixel in photo',
+	) and photoshoot_dictionary['Azimuth'] is not None:
 		azimuth = float(photoshoot_dictionary['Azimuth'])
 		source_str = f'Azimuth from {az_source}.'
 	else:

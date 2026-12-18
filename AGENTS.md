@@ -2,6 +2,9 @@ AWIM is part of this monorepo under `awim/`. Its FastAPI entry point is
 `awim/tv3clock_api.py`, and its clock/cache modules live under `awim/tv3clock/`.
 
 General:
+- Nate decides when changes are ready and handles Git staging, commits, and
+  pushes. Leave edits unstaged for his review and preserve the existing Git
+  index and history.
 - Keep changes scoped to this repository root unless explicitly asked.
 - Prefer public URLs with `clock` (GroupSlug). `group_id` is fallback-only.
 - Tags are legacy; do not add new tag-based queries.
@@ -9,7 +12,7 @@ General:
 
 Cache Generation Notes (awim):
 - Cache code lives under `awim/tv3clock/` (e.g., `cache_runner.py`, `cache_jobs.py`, `cache_windows.py`, `cache_logging.py`).
-- Generate cache first; do not switch read paths to consume cache yet.
+- Clock read paths are cache-first with direct calculation as the fallback; preserve that behavior when changing cache code.
 - Use `LocationType='town_square'` (not `town_center`).
 - Nightly run target is midnight at UTC-8; compute a 24-hour cache window with overlap (26 hours total processing window).
 - Run `locations_cluster` first each nightly cycle.
