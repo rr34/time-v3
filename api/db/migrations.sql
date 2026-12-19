@@ -2,6 +2,65 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0006: photo-tag-groups
+-- Pause photo/tag writers and take a backup. The drop takes a metadata lock.
+-- Replay reuses tag groups and memberships. Drop the JSON only after checking
+-- that every legacy tag is represented by a group membership.
+
+CREATE TEMPORARY TABLE migrating_photo_tags (
+  PhotoID INT NOT NULL,
+  TagName VARBINARY(1024) NOT NULL,
+  PRIMARY KEY (PhotoID, TagName)
+) ENGINE=InnoDB;
+
+SET @load_photo_tags = IF(
+  EXISTS (SELECT 1 FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'photos_awim' AND COLUMN_NAME = 'Tags'),
+  'INSERT INTO migrating_photo_tags (PhotoID, TagName)
+   SELECT DISTINCT p.photo_id, BINARY item.tag_name
+   FROM photos_awim p
+   JOIN JSON_TABLE(CASE WHEN p.Tags REGEXP ''^[[:space:]]*$'' THEN NULL ELSE p.Tags END,
+                   ''$[*]'' COLUMNS (tag_name VARCHAR(256) CHARACTER SET utf8mb4 PATH ''$'')) item
+   WHERE p.Tags IS NOT NULL',
+  'DO 0'
+);
+PREPARE load_photo_tags FROM @load_photo_tags;
+EXECUTE load_photo_tags;
+DEALLOCATE PREPARE load_photo_tags;
+
+INSERT INTO photos_groups (GroupType, GroupName)
+SELECT 'tag', CONVERT(names.TagName USING utf8mb4)
+FROM (SELECT DISTINCT TagName FROM migrating_photo_tags) AS names
+WHERE NOT EXISTS (
+  SELECT 1 FROM photos_groups g
+  WHERE g.GroupType = 'tag' AND g.OwnerKey IS NULL AND BINARY g.GroupName = names.TagName
+);
+
+INSERT INTO photos_groups_join (GroupID, PhotoID)
+SELECT MIN(g.group_id), t.PhotoID
+FROM migrating_photo_tags t
+JOIN photos_groups g ON g.GroupType = 'tag' AND g.OwnerKey IS NULL AND BINARY g.GroupName = t.TagName
+GROUP BY t.PhotoID, t.TagName
+ON DUPLICATE KEY UPDATE GroupID = VALUES(GroupID);
+
+SET @drop_photo_tags = IF(
+  EXISTS (
+    SELECT 1 FROM migrating_photo_tags t
+    WHERE NOT EXISTS (
+      SELECT 1 FROM photos_groups_join pg
+      JOIN photos_groups g ON g.group_id = pg.GroupID AND g.GroupType = 'tag' AND g.OwnerKey IS NULL
+      WHERE pg.PhotoID = t.PhotoID AND BINARY g.GroupName = t.TagName
+    )
+  ),
+  'DO 0',
+  'ALTER TABLE photos_awim DROP COLUMN IF EXISTS Tags'
+);
+PREPARE drop_photo_tags FROM @drop_photo_tags;
+EXECUTE drop_photo_tags;
+DEALLOCATE PREPARE drop_photo_tags;
+DROP TEMPORARY TABLE migrating_photo_tags;
+-- end migration 0006
+
 -- migration 0005: consolidate-photo-groups
 -- Replaces the unapplied shoot-defaults block. Pause capture writers until
 -- the updated services are running. Back up first. The block can be replayed.

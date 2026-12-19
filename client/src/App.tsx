@@ -29,6 +29,13 @@ function App() {
   const [searchParams] = useSearchParams();
   const groupIdParam = searchParams.get("group_id");
   const groupSlugParam = searchParams.get("clock") ?? searchParams.get("group_slug");
+  const tagsIncludeParam = searchParams.get("tagsinclude");
+  const tagsExcludeParam = searchParams.get("tagsexclude");
+  const tagFilters = useMemo(() => ({
+    TagsInclude: (tagsIncludeParam ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
+    TagsExclude: (tagsExcludeParam ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
+  }), [tagsIncludeParam, tagsExcludeParam]);
+  const hasTagFilters = tagFilters.TagsInclude.length > 0 || tagFilters.TagsExclude.length > 0;
   const MagRankAllMaxParam = searchParams.get("magrankallmax");
   const RepeatLimitParam = searchParams.get("frameduration");
   const frameDurationParam = searchParams.get("frameduration");
@@ -42,12 +49,13 @@ function App() {
   const groupId = useMemo(() => {
     const parsed = Number(groupIdParam);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    return 1;
-  }, [groupIdParam]);
+    return hasTagFilters ? null : 1;
+  }, [groupIdParam, hasTagFilters]);
   const groupQuery = useMemo(() => ({
     groupSlug,
     groupId,
-  }), [groupSlug, groupId]);
+    tagFilters,
+  }), [groupSlug, groupId, tagFilters]);
   const MagRankAllMax = useMemo(() => (
     MagRankAllMaxParam ? Number(MagRankAllMaxParam) : 350), // 350 includes 12 from Orion and 7 from Cassiopeia.
     [MagRankAllMaxParam]);
@@ -171,7 +179,7 @@ function App() {
         setGlockenspielLoading(true);
         setGlockenspielError(null);
 
-        const body = { group_slug: glockenspielType, group_type: "glockenspiel" };
+        const body = { group_slug: glockenspielType, group_type: "glockenspiel", ...tagFilters };
         const imagesRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -233,7 +241,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedScreen, glockenspielType, nowDaily]);
+  }, [selectedScreen, glockenspielType, nowDaily, tagFilters]);
 
   const { loading, basenamesList, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
     momentsarray_animation,

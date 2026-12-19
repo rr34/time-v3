@@ -218,6 +218,14 @@ backend contract, server settings, and phone capture and upload workflow.
 
 ## Project notes
 
+### Filter clock photos by tag
+
+Use comma-separated tag names in `tagsinclude` and `tagsexclude`, for example
+`/?clock=your-clock&tagsinclude=night,clear&tagsexclude=test`. Photos must have
+every included tag and none of the excluded tags. A URL with filters and no
+clock searches across public clock groups. Tags are groups of type `tag` in
+`photos_groups`, linked to photos through `photos_groups_join`.
+
 ### TODOnext, to deploy to a raspberry pi in Razor's Edge
 - enable dummy locations in DB for clock strings only around the world - today!
 - use the photo location for the clock location? done already?

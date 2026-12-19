@@ -344,6 +344,28 @@ async function verifyCameraReferences(connection, hasLegacyStems) {
   }
 }
 
+async function preflightPhotoTags(connection) {
+  const columns = await photoColumns(connection);
+  if (!columns.has("Tags")) return;
+  const [rows] = await connection.query("SELECT photo_id, Tags FROM photos_awim WHERE Tags IS NOT NULL");
+  const invalid = [];
+  for (const { photo_id, Tags } of rows) {
+    if (!Tags.trim()) continue;
+    try {
+      const tags = JSON.parse(Tags);
+      if (!Array.isArray(tags) || tags.some((tag) =>
+        typeof tag !== "string" || !tag.trim() || [...tag].length > 256 || tag.includes("\0"))) {
+        invalid.push(photo_id);
+      }
+    } catch {
+      invalid.push(photo_id);
+    }
+  }
+  if (invalid.length) {
+    throw new Error(`Invalid legacy photo tags for photo_id(s): ${invalid.join(", ")}. Expected an array of nonempty names of at most 256 characters.`);
+  }
+}
+
 async function verifyPhotos(connection, version) {
   const columns = await photoColumns(connection);
   for (const [column, type] of Object.entries(photoColumnTypes)) {
@@ -387,6 +409,7 @@ async function verifyPhotos(connection, version) {
       `);
     }
   }
+  if (version >= 6 && columns.has("Tags")) throw new Error("Legacy Tags column is still present.");
   if (version >= 4) {
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
     await verifyCameraReferences(connection, false);
@@ -464,6 +487,7 @@ async function migrate(mode) {
           await verifyCameraReferences(connection, true);
         }
       }
+      if (migration.version === 6) await preflightPhotoTags(connection);
       console.log(`${mode === "--plan" ? "Pending" : "Applying"} ${migration.label}`);
       if (mode === "--plan") continue;
 

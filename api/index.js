@@ -71,6 +71,15 @@ app.use("/clockimages", (req, res, next) => {
 );
 
 
+function parseTagFilters(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 100 ||
+      value.some((tag) => typeof tag !== "string" || !tag.trim() || [...tag].length > 256)) {
+    return null;
+  }
+  return [...new Set(value)];
+}
+
 // POST route to query photos by group_slug or group_id
 app.post('/getimageslist/query', async (req, res) => {
   const { group_id: groupIdRaw, group_slug: groupSlugRaw, group_type: groupTypeRaw } = req.body ?? {};
@@ -80,8 +89,13 @@ app.post('/getimageslist/query', async (req, res) => {
     ? groupTypeRaw.trim()
     : "clock";
 
-  if (!groupSlug && !Number.isFinite(groupId)) {
-    return res.status(400).json({ error: "group_slug or group_id is required" });
+  const tagsInclude = parseTagFilters(req.body?.TagsInclude ?? req.body?.tagsinclude);
+  const tagsExclude = parseTagFilters(req.body?.TagsExclude ?? req.body?.tagsexclude);
+  if (tagsInclude === null || tagsExclude === null) {
+    return res.status(400).json({ error: "TagsInclude and TagsExclude must be arrays of tag names" });
+  }
+  if (!groupSlug && !Number.isFinite(groupId) && !tagsInclude.length && !tagsExclude.length) {
+    return res.status(400).json({ error: "A clock group or tag filter is required" });
   }
 
   if (!["clock", "batch", "glockenspiel"].includes(groupType)) {
@@ -93,6 +107,8 @@ app.post('/getimageslist/query', async (req, res) => {
       groupId: Number.isFinite(groupId) ? groupId : null,
       groupSlug: groupSlug || null,
       groupType,
+      tagsInclude,
+      tagsExclude,
     });
 
     // Transform array into object keyed by Basename

@@ -9,6 +9,7 @@ interface UseClockGalleryOptions {
 interface GroupQuery {
   groupSlug?: string | null;
   groupId?: number | null;
+  tagFilters?: { TagsInclude: string[]; TagsExclude: string[] };
 }
 
 export function useClockGalleryData (
@@ -26,6 +27,8 @@ export function useClockGalleryData (
 
   const groupSlug = groupQuery.groupSlug ?? null;
   const groupId = groupQuery.groupId ?? null;
+  const tagFilters = groupQuery.tagFilters;
+  const hasTags = Boolean(tagFilters?.TagsInclude.length || tagFilters?.TagsExclude.length);
   const groupKey = groupSlug ? `slug:${groupSlug}` : (groupId ?? "none");
   const momentsArrayKey = MomentsArray.join(',');
   const { enabled = true, imagesSetOverride } = options;
@@ -35,7 +38,7 @@ export function useClockGalleryData (
     const fetchClockImageData = async () => {
       try {
         if (!enabled) return;
-        if (!groupSlug && !Number.isFinite(groupId)) {
+        if (!groupSlug && !Number.isFinite(groupId) && !hasTags) {
           setLoading(false);
           return;
         }
@@ -47,9 +50,10 @@ export function useClockGalleryData (
         let imagesSetLocal: ImagesSet | undefined = imagesSetOverride;
         if (!imagesSetLocal || Object.keys(imagesSetLocal).length === 0) {
           // Step 1: Fetch matching images
-          const body = groupSlug
+          const group = groupSlug
             ? { group_slug: groupSlug }
-            : { group_id: groupId };
+            : (groupId === null ? {} : { group_id: groupId });
+          const body = { ...group, ...tagFilters };
           const imagesRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -105,7 +109,7 @@ export function useClockGalleryData (
     };
 
     fetchClockImageData();
-  }, [groupKey, momentsArrayKey, enabled, imagesSetOverrideKey, groupId, groupSlug]);
+  }, [groupKey, momentsArrayKey, enabled, imagesSetOverrideKey, groupId, groupSlug, tagFilters, hasTags]);
 
   return { loading, basenamesList, imagesSet, astroData, bodiesInImages};
 }
