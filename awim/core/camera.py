@@ -347,7 +347,9 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 	AWIMtag_dictionary['awim Location AGL Description'] = photoshoot_dictionary['PhotoAGLDescription']
 
 	if capture_moment is None:
-		datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(metadata_dict)
+		datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(
+			metadata_dict, tz_offset_hours=photoshoot_dictionary.get('TZOffset'),
+		)
 		if not datetime_str:
 			raise ValueError('The image has no capture timestamp. Supply the reviewed camera capture time.')
 		if require_capture_utc and 'probably not UTC' in datetime_source:

@@ -371,6 +371,7 @@ async function verifyPhotos(connection, version) {
     }
     await connection.query(`
       SELECT GroupID, OwnerKey, ShootSlug, FilenamePrefix, FrameDigits, FilenameSuffix, DefaultBracketSize
+      ${version >= 5 ? ", CamTimeError, TZOffset, LocationID" : ""}
       FROM awim_shoots LIMIT 0
     `);
   }

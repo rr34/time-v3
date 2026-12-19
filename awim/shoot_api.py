@@ -1,5 +1,6 @@
 """Authenticated AWIM capture and review for the Time V3 Agent backend."""
 from datetime import datetime, timezone
+from decimal import Decimal
 from hmac import compare_digest
 import json
 import os
@@ -15,9 +16,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from core import camera, formatters
+from core.geography import haversine_m
 from db import DBshoots, DBsqlstatements
 
 router = APIRouter(prefix="/v1/shoots", tags=["AWIM capture"])
+locations_router = APIRouter(prefix="/v1/locations", tags=["AWIM capture"])
 bearer = HTTPBearer(auto_error=False)
 DEFAULT_CALIBRATION_PATH = Path(__file__).resolve().parent / "calibrations" / "sony-a7-iii-20mm.json"
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
@@ -46,7 +49,12 @@ class CaptureModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
-class Shoot(CaptureModel):
+class ClockSettings(CaptureModel):
+    CamTimeError: Annotated[int, Field(ge=-2147483648, le=2147483647)] | None = None
+    TZOffset: Annotated[Decimal, Field(ge=-14, le=14, decimal_places=2)] | None = None
+
+
+class Shoot(ClockSettings):
     slug: Slug
     name: Annotated[str, Field(min_length=1, max_length=256)]
     filenamePrefix: Annotated[str, Field(max_length=100, pattern=r"^[^/\\]*$")] = ""
@@ -55,7 +63,11 @@ class Shoot(CaptureModel):
     defaultBracketSize: Annotated[int, Field(ge=1, le=999)] = 1
 
 
-class Measurements(CaptureModel):
+class ShootLocation(CaptureModel):
+    locationId: Annotated[int, Field(gt=0)] | None
+
+
+class Measurements(ClockSettings):
     SiteName: ShortText | None = None
     PointName: ShortText | None = None
     Description: Annotated[str, Field(max_length=10000)] | None = None
@@ -65,8 +77,6 @@ class Measurements(CaptureModel):
     PhotoAGL: Annotated[float, Field(ge=-12000, le=12000)] | None = None
     TerrainElevation: Annotated[float, Field(ge=-12000, le=12000)] | None = None
     PhotoAGLDescription: Annotated[str, Field(max_length=10000)] | None = None
-    CamTimeError: Annotated[int, Field(ge=-2147483648, le=2147483647)] | None = None
-    TZOffset: Annotated[float, Field(ge=-14, le=14)] | None = None
     AzSource: Literal["offset from reference object", "direct from user"] | None = None
     ArtSource: Literal["direct from user"] | None = None
     Azimuth: Annotated[float, Field(ge=0, lt=360)] | None = None
@@ -106,6 +116,11 @@ def require_shoot(cursor, owner, slug, lock=False):
     return shoot
 
 
+def location_response(row):
+    return dict(locationId=row["loc_id"], name=row["LocationName"],
+                latitude=row["CenterLatitude"], longitude=row["CenterLongitude"])
+
+
 def shoot_response(shoot, rows):
     photos = [photo_response(row) for row in rows]
     digits = shoot["FrameDigits"]
@@ -120,6 +135,9 @@ def shoot_response(shoot, rows):
         "filenamePrefix": shoot["FilenamePrefix"], "frameDigits": digits,
         "filenameSuffix": shoot["FilenameSuffix"], "defaultBracketSize": shoot["DefaultBracketSize"],
         "nextLastFrameId": next_frame, "photos": photos,
+        "CamTimeError": shoot["CamTimeError"], "TZOffset": shoot["TZOffset"],
+        "locationId": shoot["LocationID"],
+        "location": location_response(shoot) if shoot["LocationID"] is not None else None,
     }
 
 
@@ -130,6 +148,7 @@ def photo_response(row):
         "recordedAtUtc": timestamp, "cameraReference": json.loads(row["CameraReference"]),
         "basename": row["Basename"], "uploadedFilename": row["UploadedFilename"],
         "measurements": {field: row.get(field) for field in Measurements.model_fields},
+        "locationId": row["LocationID"], "distanceFromCenter": row["DistanceFromCenter"],
     }
 
 
@@ -144,6 +163,7 @@ def put_shoot(slug: Slug, payload: Shoot, owner: Owner):
                 shoot = DBshoots.create_shoot(
                     cursor, owner, slug, payload.name, payload.filenamePrefix,
                     payload.frameDigits, payload.filenameSuffix, payload.defaultBracketSize,
+                    payload.CamTimeError, payload.TZOffset,
                 )
             return checked_shoot_response(shoot, payload, DBshoots.photos(cursor, shoot["GroupID"]))
     except mariadb.IntegrityError:
@@ -170,6 +190,43 @@ def get_shoot(slug: Slug, owner: Owner):
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug)
         return shoot_response(shoot, DBshoots.photos(cursor, shoot["GroupID"]))
+
+
+@locations_router.get("")
+def list_locations(owner: Owner):
+    with DBshoots.transaction() as cursor:
+        return [location_response(row) for row in DBshoots.town_squares(cursor)]
+
+
+def assign_photo_location(cursor, photo, center):
+    distance = None
+    if center and all(value is not None for value in (
+        photo["Latitude"], photo["Longitude"], center["CenterLatitude"], center["CenterLongitude"],
+    )):
+        distance = float(haversine_m(
+            float(photo["Latitude"]), float(photo["Longitude"]),
+            float(center["CenterLatitude"]), float(center["CenterLongitude"]),
+        ))
+    DBshoots.update_measurements(cursor, photo["photo_id"], {
+        "LocationID": center["loc_id"] if center else None,
+        "DistanceFromCenter": distance,
+    })
+
+
+@router.patch("/{slug}")
+def set_location(slug: Slug, payload: ShootLocation, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug, lock=True)
+        center = None
+        if payload.locationId is not None:
+            center = DBshoots.location_center(cursor, payload.locationId)
+            if (not center or center["LocationType"] != "town_square"
+                    or center["CenterLatitude"] is None or center["CenterLongitude"] is None):
+                raise HTTPException(422, "Choose a town square with center coordinates")
+        group_id = shoot["GroupID"]
+        for photo in DBshoots.set_shoot_location(cursor, group_id, payload.locationId):
+            assign_photo_location(cursor, photo, center)
+        return shoot_response(require_shoot(cursor, owner, slug), DBshoots.photos(cursor, group_id))
 
 
 @router.post("/{slug}/photos")
@@ -208,12 +265,19 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
             }
             if len(json.dumps(reference).encode("utf-8")) > 65535:
                 raise HTTPException(422, "Camera reference exceeds 65535 bytes")
+            measurements = payload.measurements.model_dump()
+            for field in ("CamTimeError", "TZOffset"):
+                if field not in payload.measurements.model_fields_set:
+                    measurements[field] = shoot[field]
             photo_id = DBshoots.insert_photo(
-                cursor, group_id, request_id, recorded_at, reference, payload.measurements.model_dump(),
+                cursor, group_id, request_id, recorded_at, reference, measurements,
             )
-            return photo_response(dict(photo_id=photo_id, CaptureRequestID=request_id,
-                MomentPhoneRecorded=recorded_at, CameraReference=json.dumps(reference),
-                Basename=None, UploadedFilename=None, **payload.measurements.model_dump()))
+            photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
+            if shoot["LocationID"] is not None:
+                center = DBshoots.location_center(cursor, shoot["LocationID"])
+                assign_photo_location(cursor, photo, center)
+                photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
+            return photo_response(photo)
     except mariadb.IntegrityError:
         raise HTTPException(409, "Capture request ID is already in use") from None
 
@@ -229,7 +293,14 @@ def edit_photo(slug: Slug, photo_id: int, payload: Measurements, owner: Owner):
             raise HTTPException(409, "Photo has already been finalized")
         changes = payload.model_dump(exclude_unset=True)
         DBshoots.update_measurements(cursor, photo_id, changes)
-        return photo_response({**photo, **changes})
+        group_id = shoot["GroupID"]
+        photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
+        if changes.keys() & {"Latitude", "Longitude"}:
+            location_id = shoot["LocationID"] if shoot["LocationID"] is not None else photo["LocationID"]
+            center = DBshoots.location_center(cursor, location_id) if location_id is not None else None
+            assign_photo_location(cursor, photo, center)
+            photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
+        return photo_response(photo)
 
 
 def image_stem(filename):

@@ -2,6 +2,17 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0005: shoot-clock-and-location
+-- Additive. The ALTER takes a metadata lock and can be replayed.
+
+ALTER TABLE awim_shoots
+  ADD COLUMN IF NOT EXISTS CamTimeError INT NULL COMMENT 'Camera clock error in seconds, positive when ahead.',
+  ADD COLUMN IF NOT EXISTS TZOffset DECIMAL(4,2) NULL COMMENT 'Camera local time offset from UTC in hours.',
+  ADD COLUMN IF NOT EXISTS LocationID INT NULL,
+  ADD CONSTRAINT awim_shoot_location_fk
+    FOREIGN KEY IF NOT EXISTS (LocationID) REFERENCES locations (loc_id) ON UPDATE CASCADE;
+-- end migration 0005
+
 -- migration 0004: separate-photo-reference-and-upload
 -- Pause capture and photo writers. The ALTER takes a metadata lock.
 -- Legacy stems are candidates. The original upload filename is unknown.

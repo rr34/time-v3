@@ -17,7 +17,7 @@ def get_batch_photos(group_id):
     return DBfunctions.sql_execute("""
 SELECT p.photo_id, p.SiteName, p.Basename, p.CameraReference, p.UploadedFilename,
        p.Latitude, p.Longitude, p.PhotoMSL, p.TerrainElevation, p.PhotoAGL,
-       p.PhotoAGLDescription, p.CamTimeError, p.AzSource, p.ArtSource,
+       p.PhotoAGLDescription, p.CamTimeError, p.TZOffset, p.AzSource, p.ArtSource,
        p.Azimuth, p.Artifae, p.AzRefObj_Shape, p.AzRefObj_GuessAz,
        p.AzRefObj_OneSideActualAz, p.AzRefObj_Pt1Latitude, p.AzRefObj_Pt1Longitude,
        p.AzRefObj_Pt2Latitude, p.AzRefObj_Pt2Longitude,
@@ -36,7 +36,12 @@ def get_photos_with_coordinates():
 SELECT photo_id, Latitude, Longitude
 FROM photos_awim
 WHERE Latitude IS NOT NULL
-AND Longitude IS NOT NULL;
+AND Longitude IS NOT NULL
+AND NOT EXISTS (
+    SELECT 1 FROM photos_groups_join pg
+    JOIN awim_shoots s ON s.GroupID = pg.GroupID
+    WHERE pg.PhotoID = photos_awim.photo_id AND s.LocationID IS NOT NULL
+);
 """, result_type='listdictionaries')
 
     return results
@@ -183,7 +188,12 @@ def update_photo_locations_with_distance(update_rows):
     results = DBfunctions.sql_execute("""
 UPDATE photos_awim
 SET LocationID = ?, DistanceFromCenter = ?
-WHERE photo_id = ?;
+WHERE photo_id = ?
+AND NOT EXISTS (
+    SELECT 1 FROM photos_groups_join pg
+    JOIN awim_shoots s ON s.GroupID = pg.GroupID
+    WHERE pg.PhotoID = photos_awim.photo_id AND s.LocationID IS NOT NULL
+);
 """, update_rows, result_type='updatedb', many=True)
 
     return results

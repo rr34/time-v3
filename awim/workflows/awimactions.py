@@ -1,3 +1,4 @@
+from core.geography import haversine_m
 from typing import AnyStr, Dict
 import os, shutil
 import json
@@ -245,7 +246,6 @@ def display_camera_lens_shape(awim_dictionary):
 def locations_cluster():
     auto_cluster_radius_m = 1000.0
     town_square_radius_m = 10000.0
-    earth_radius_m = 6371008.8
 
     photos = DBsqlstatements.get_photos_with_coordinates()
     if not photos:
@@ -254,16 +254,6 @@ def locations_cluster():
     photo_ids = np.array([row['photo_id'] for row in photos], dtype=np.int64)
     latitudes = np.array([row['Latitude'] for row in photos], dtype=np.float64)
     longitudes = np.array([row['Longitude'] for row in photos], dtype=np.float64)
-
-    def haversine_m(lat1, lon1, lat2, lon2):
-        lat1_rad = np.deg2rad(lat1)
-        lon1_rad = np.deg2rad(lon1)
-        lat2_rad = np.deg2rad(lat2)
-        lon2_rad = np.deg2rad(lon2)
-        dlat = lat2_rad - lat1_rad
-        dlon = lon2_rad - lon1_rad
-        a = np.sin(dlat / 2.0) ** 2 + np.cos(lat1_rad) * np.cos(lat2_rad) * np.sin(dlon / 2.0) ** 2
-        return 2.0 * earth_radius_m * np.arctan2(np.sqrt(a), np.sqrt(1.0 - a))
 
     update_rows_with_distance = []
     remaining_mask = np.ones(photo_ids.size, dtype=bool)

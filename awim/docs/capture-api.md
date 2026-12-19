@@ -1,6 +1,6 @@
 # AWIM capture API for Time V3 Agent
 
-Apply migrations through 0004 with the [production runbook](../../README.md#production-updates).
+Apply migrations through 0005 with the [production runbook](../../README.md#production-updates).
 Restart AWIM and the Node clock API after verification. Configure
 `AWIM_CAPTURE_TOKEN` in AWIM and the same service credential in the Agent
 backend. The Agent backend sends `Authorization: Bearer <token>` and
@@ -16,8 +16,9 @@ Agent web/mobile backend. The Clock MCP is a separate consumer interface.
 1. Use `GET /v1/shoots` to list the person's shoots. Create a new one with
    `PUT /v1/shoots/{slug}`. The initial filename format and defaults are fixed
    on create. A retry with the same settings returns the existing shoot.
-2. Use `GET /v1/shoots/{slug}` to reopen a shoot and see saved photos and the
-   suggested `nextLastFrameId`. Show the literal filename preview in the UI.
+2. Use `GET /v1/shoots/{slug}` to reopen a shoot and see saved photos, clock
+   defaults, the selected `locationId` and `location`, and the suggested `nextLastFrameId`.
+   Show the literal filename preview in the UI.
 3. On **Record photo**, generate a UUID and capture an ISO 8601 phone timestamp.
    POST them with the last frame ID. Reuse the UUID on network retries. AWIM
    saves a photo and its batch membership together. Show the saved frame range
@@ -32,9 +33,23 @@ Example shoot settings for `PUT /v1/shoots/december-test`:
   "filenamePrefix": "_NL16",
   "frameDigits": 3,
   "filenameSuffix": "-HDR",
-  "defaultBracketSize": 5
+  "defaultBracketSize": 5,
+  "CamTimeError": 3,
+  "TZOffset": -5
 }
 ```
+
+`CamTimeError` is seconds, positive when the camera clock is ahead. `TZOffset`
+is signed hours east of UTC and accepts fractional hours such as `-3.5`.
+Omitted photo clock settings inherit the shoot defaults. Explicit photo values,
+including `null`, override them.
+
+Call `GET /v1/locations` to list selectable town squares with `locationId`,
+`name`, `latitude`, and `longitude`. Send `{"locationId": 12}` to
+`PATCH /v1/shoots/{slug}` to assign that center to existing and future photos.
+Send `{"locationId": null}` to clear the selection and let clustering assign
+locations again. Each photo returns `locationId` and `distanceFromCenter` in
+meters. The distance is null while either coordinate pair is missing.
 
 Example body for `POST /v1/shoots/december-test/photos`:
 
@@ -79,7 +94,9 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    `/v1/shoots/{slug}/photos/{photoId}/finalize`. Send the original file as
    `image`. Include `confirm_match=true` after manual review if AWIM cannot
    match that photo uniquely. If the image lacks a usable camera timestamp,
-   send the reviewed camera capture time as `camera_capture_utc`. The phone
+   send the reviewed camera capture time as `camera_capture_utc`. Local camera
+   timestamps without an embedded offset use the saved `TZOffset` before AWIM
+   subtracts `CamTimeError`. The phone
    timestamp stays separate and does not drive matching or calculations.
 3. AWIM loads the bundled [Sony a7 III / Sony 20 mm calibration](../calibrations/sony-a7-iii-20mm.json),
    runs the existing tagger, and returns `photoId`, `basename`, and
