@@ -37,10 +37,20 @@ VALUES (?, 'batch', ?, ?, ?, ?, ?, ?, ?, ?)
     return get_shoot(cursor, owner, slug)
 
 
-def update_shoot_clock(cursor, group_id, clock_settings):
-    if clock_settings:
-        assignments = ", ".join(f"{column} = ?" for column in clock_settings)
-        cursor.execute(f"UPDATE photos_groups SET {assignments} WHERE group_id = ?", (*clock_settings.values(), group_id))
+def update_shoot_settings(cursor, group_id, settings):
+    if settings:
+        assignments = ", ".join(f"{column} = ?" for column in settings)
+        cursor.execute(f"UPDATE photos_groups SET {assignments} WHERE group_id = ?", (*settings.values(), group_id))
+
+
+def save_missing_filename_formats(cursor, group_id, filename_format):
+    cursor.execute("""
+UPDATE photos_awim p
+JOIN photos_groups_join pg ON pg.PhotoID = p.photo_id
+SET p.CameraReference = JSON_COMPACT(JSON_SET(p.CameraReference, '$.filenameFormat', JSON_EXTRACT(?, '$')))
+WHERE pg.GroupID = ? AND p.CaptureRequestID IS NOT NULL AND NULLIF(p.Basename, '') IS NULL
+AND JSON_CONTAINS_PATH(p.CameraReference, 'one', '$.filenameFormat') = 0
+""", (json.dumps(filename_format, ensure_ascii=False), group_id))
 
 
 def photos(cursor, group_id):

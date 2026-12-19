@@ -49,6 +49,11 @@ to all photos currently in a shoot, send the fields to change to
 {"CamTimeError": 3, "TZOffset": -5.5, "locationId": 12}
 ```
 
+The same PATCH accepts any changed `name`, `filenamePrefix`, `frameDigits`,
+`filenameSuffix`, or `defaultBracketSize`. It returns the same shoot details
+as GET. The slug stays fixed. Previously recorded photos keep their original
+filename format for matching, and new photos use the updated format.
+
 `CamTimeError` is in seconds and is positive when the camera runs ahead.
 `TZOffset` is signed hours east of UTC. New photos inherit the saved shoot
 clock defaults for fields omitted from `measurements`. Supply a value or

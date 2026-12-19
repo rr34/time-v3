@@ -13,7 +13,7 @@ from uuid import UUID
 import mariadb
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from core import camera, formatters
 from core.geography import haversine_m
@@ -26,6 +26,14 @@ DEFAULT_CALIBRATION_PATH = Path(__file__).resolve().parent / "calibrations" / "s
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
 Frame = Annotated[str, Field(pattern=r"^[0-9]{1,12}$")]
 ShortText = Annotated[str, Field(max_length=100)]
+ShootName = Annotated[str, Field(min_length=1, max_length=256)]
+FilenamePart = Annotated[str, Field(max_length=100, pattern=r"^[^/\\]*$")]
+FrameDigits = Annotated[int, Field(ge=1, le=12)]
+BracketSize = Annotated[int, Field(ge=1, le=999)]
+SHOOT_COLUMNS = {
+    "name": "GroupName", "filenamePrefix": "FilenamePrefix", "frameDigits": "FrameDigits",
+    "filenameSuffix": "FilenameSuffix", "defaultBracketSize": "DefaultBracketSize",
+}
 
 
 def agent_owner(
@@ -56,15 +64,27 @@ class ClockSettings(CaptureModel):
 
 class Shoot(ClockSettings):
     slug: Slug
-    name: Annotated[str, Field(min_length=1, max_length=256)]
-    filenamePrefix: Annotated[str, Field(max_length=100, pattern=r"^[^/\\]*$")] = ""
-    frameDigits: Annotated[int, Field(ge=1, le=12)]
-    filenameSuffix: Annotated[str, Field(max_length=100, pattern=r"^[^/\\]*$")] = ""
-    defaultBracketSize: Annotated[int, Field(ge=1, le=999)] = 1
+    name: ShootName
+    filenamePrefix: FilenamePart = ""
+    frameDigits: FrameDigits
+    filenameSuffix: FilenamePart = ""
+    defaultBracketSize: BracketSize = 1
 
 
-class BatchPhotoSettings(ClockSettings):
+class ShootPatch(ClockSettings):
+    name: ShootName | None = None
+    filenamePrefix: FilenamePart | None = None
+    frameDigits: FrameDigits | None = None
+    filenameSuffix: FilenamePart | None = None
+    defaultBracketSize: BracketSize | None = None
     locationId: Annotated[int, Field(gt=0)] | None = None
+
+    @field_validator(*SHOOT_COLUMNS)
+    @classmethod
+    def edits_cannot_be_null(cls, value):
+        if value is None:
+            raise ValueError("Omit unchanged shoot settings")
+        return value
 
 
 class Measurements(ClockSettings):
@@ -120,6 +140,11 @@ def require_shoot(cursor, owner, slug, lock=False):
 def location_response(row):
     return dict(locationId=row["loc_id"], name=row["LocationName"],
                 latitude=row["CenterLatitude"], longitude=row["CenterLongitude"])
+
+
+def filename_format(shoot):
+    return {"filenamePrefix": shoot["FilenamePrefix"], "frameDigits": shoot["FrameDigits"],
+            "filenameSuffix": shoot["FilenameSuffix"]}
 
 
 def shoot_response(shoot, rows):
@@ -223,22 +248,33 @@ def require_town_square(cursor, location_id):
 
 
 @router.patch("/{slug}")
-def apply_photo_settings(slug: Slug, payload: BatchPhotoSettings, owner: Owner):
+def patch_shoot(slug: Slug, payload: ShootPatch, owner: Owner):
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(422, "Provide at least one photo setting")
     change_location = "locationId" in updates
     location_id = updates.pop("locationId", None)
+    group_settings = {column: updates.pop(field) for field, column in SHOOT_COLUMNS.items() if field in updates}
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug, lock=True)
         center = require_town_square(cursor, location_id)
         group_id = shoot["GroupID"]
-        DBshoots.update_shoot_clock(cursor, group_id, updates)
-        for photo in DBshoots.photos_for_bulk_edit(cursor, group_id):
-            DBshoots.update_measurements(cursor, photo["photo_id"], updates)
-            if change_location:
-                assign_photo_location(cursor, photo, center)
-        return shoot_response({**shoot, **updates}, DBshoots.photos(cursor, group_id))
+        updated_shoot = {**shoot, **group_settings, **updates}
+        old_format = filename_format(shoot)
+        if filename_format(updated_shoot) != old_format:
+            try:
+                DBshoots.save_missing_filename_formats(cursor, group_id, old_format)
+            except mariadb.DataError as error:
+                if error.errno != 1406:
+                    raise
+                raise HTTPException(409, "An existing camera reference is too large to save its original filename format") from None
+        DBshoots.update_shoot_settings(cursor, group_id, {**group_settings, **updates})
+        if updates or change_location:
+            for photo in DBshoots.photos_for_bulk_edit(cursor, group_id):
+                DBshoots.update_measurements(cursor, photo["photo_id"], updates)
+                if change_location:
+                    assign_photo_location(cursor, photo, center)
+        return shoot_response(updated_shoot, DBshoots.photos(cursor, group_id))
 
 
 @router.post("/{slug}/photos")
@@ -263,10 +299,11 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
             ):
                 raise HTTPException(422, "Frame range must fit the shoot filename format")
             candidate_stems = payload.candidateImageStems
+            recorded_format = filename_format(shoot)
             if candidate_stems is None:
                 prefix, suffix = shoot["FilenamePrefix"], shoot["FilenameSuffix"]
                 size = last - first + 1
-                estimated_bytes = size * (len(json.dumps(prefix + suffix)) + digits + 2)
+                estimated_bytes = size * (len(json.dumps(prefix + suffix)) + digits + 2) + len(json.dumps(recorded_format))
                 candidate_stems = [
                     f"{prefix}{frame:0{digits}d}{suffix}" for frame in range(first, last + 1)
                 ] if estimated_bytes < 65000 else []
@@ -274,6 +311,7 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
                 "firstFrameId": str(first).zfill(digits), "lastFrameId": str(last).zfill(digits),
                 "bracketSize": last - first + 1,
                 "candidateImageStems": list(dict.fromkeys(candidate_stems)),
+                "filenameFormat": recorded_format,
             }
             if len(json.dumps(reference).encode("utf-8")) > 65535:
                 raise HTTPException(422, "Camera reference exceeds 65535 bytes")
@@ -324,18 +362,22 @@ def image_stem(filename):
 
 def match_candidates(shoot, rows, filename):
     stem = image_stem(filename)
-    pattern = f'{re.escape(shoot["FilenamePrefix"])}([0-9]{{{shoot["FrameDigits"]}}}){re.escape(shoot["FilenameSuffix"])}'
-    parsed = re.fullmatch(pattern, stem)
+    current_format = filename_format(shoot)
     photos = [photo_response(row) for row in rows]
     uploaded = [photo for photo in photos if photo["uploadedFilename"] == filename]
     if uploaded:
         return uploaded
-    frame = int(parsed[1]) if parsed else None
     candidates = []
     for photo in photos:
         if photo["basename"]:
             continue
         reference = photo["cameraReference"]
+        photo_format = reference.get("filenameFormat", current_format)
+        prefix = re.escape(photo_format["filenamePrefix"])
+        digits = photo_format["frameDigits"]
+        suffix = re.escape(photo_format["filenameSuffix"])
+        parsed = re.fullmatch(f"{prefix}([0-9]{{{digits}}}){suffix}", stem)
+        frame = int(parsed[1]) if parsed else None
         if stem in reference.get("candidateImageStems", []) or (
             frame is not None and int(reference["firstFrameId"]) <= frame <= int(reference["lastFrameId"])
         ):
