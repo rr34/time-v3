@@ -369,11 +369,23 @@ async function verifyPhotos(connection, version) {
         throw new Error(`Expected photos_awim.${column} to have type ${type}.`);
       }
     }
-    await connection.query(`
-      SELECT GroupID, OwnerKey, ShootSlug, FilenamePrefix, FrameDigits, FilenameSuffix, DefaultBracketSize
-      ${version >= 5 ? ", CamTimeError, TZOffset, LocationID" : ""}
-      FROM awim_shoots LIMIT 0
-    `);
+    if (version >= 5) {
+      await connection.query(`
+        SELECT group_id, GroupSlug, OwnerKey, FilenamePrefix, FrameDigits, FilenameSuffix,
+               DefaultBracketSize, CamTimeError, TZOffset
+        FROM photos_groups LIMIT 0
+      `);
+      const [[{ legacy }]] = await connection.query(`
+        SELECT COUNT(*) AS legacy FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'awim_shoots'
+      `);
+      if (legacy) throw new Error("Legacy awim_shoots table is still present.");
+    } else {
+      await connection.query(`
+        SELECT GroupID, OwnerKey, ShootSlug, FilenamePrefix, FrameDigits, FilenameSuffix, DefaultBracketSize
+        FROM awim_shoots LIMIT 0
+      `);
+    }
   }
   if (version >= 4) {
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");

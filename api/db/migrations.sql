@@ -2,15 +2,35 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
--- migration 0005: shoot-clock-and-location
--- Additive. The ALTER takes a metadata lock and can be replayed.
+-- migration 0005: consolidate-photo-groups
+-- Replaces the unapplied shoot-defaults block. Pause capture writers until
+-- the updated services are running. Back up first. The block can be replayed.
 
-ALTER TABLE awim_shoots
-  ADD COLUMN IF NOT EXISTS CamTimeError INT NULL COMMENT 'Camera clock error in seconds, positive when ahead.',
-  ADD COLUMN IF NOT EXISTS TZOffset DECIMAL(4,2) NULL COMMENT 'Camera local time offset from UTC in hours.',
-  ADD COLUMN IF NOT EXISTS LocationID INT NULL,
-  ADD CONSTRAINT awim_shoot_location_fk
-    FOREIGN KEY IF NOT EXISTS (LocationID) REFERENCES locations (loc_id) ON UPDATE CASCADE;
+ALTER TABLE photos_groups
+  MODIFY COLUMN GroupType ENUM('clock','batch','glockenspiel','tag') NULL
+    COMMENT 'Collection purpose. A batch is a photo shoot: photos taken together.',
+  ADD COLUMN IF NOT EXISTS OwnerKey VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+  ADD COLUMN IF NOT EXISTS FilenamePrefix VARCHAR(100) NULL,
+  ADD COLUMN IF NOT EXISTS FrameDigits TINYINT UNSIGNED NULL,
+  ADD COLUMN IF NOT EXISTS FilenameSuffix VARCHAR(100) NULL,
+  ADD COLUMN IF NOT EXISTS DefaultBracketSize SMALLINT UNSIGNED NULL,
+  ADD COLUMN IF NOT EXISTS CamTimeError INT NULL COMMENT 'Batch default camera clock error in seconds, positive when ahead.',
+  ADD COLUMN IF NOT EXISTS TZOffset DECIMAL(4,2) NULL COMMENT 'Batch default camera local offset from UTC in hours.',
+  ADD UNIQUE INDEX IF NOT EXISTS photo_group_owner_slug (OwnerKey, GroupSlug);
+
+SET @move_shoot_settings = IF(
+  EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'awim_shoots'),
+  'UPDATE photos_groups g JOIN awim_shoots s ON s.GroupID = g.group_id
+   SET g.GroupSlug = s.ShootSlug, g.OwnerKey = s.OwnerKey, g.FilenamePrefix = s.FilenamePrefix,
+       g.FrameDigits = s.FrameDigits, g.FilenameSuffix = s.FilenameSuffix,
+       g.DefaultBracketSize = s.DefaultBracketSize',
+  'DO 0'
+);
+PREPARE move_shoot_settings FROM @move_shoot_settings;
+EXECUTE move_shoot_settings;
+DEALLOCATE PREPARE move_shoot_settings;
+
+DROP TABLE IF EXISTS awim_shoots;
 -- end migration 0005
 
 -- migration 0004: separate-photo-reference-and-upload

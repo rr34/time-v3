@@ -14,11 +14,13 @@ Agent web/mobile backend. The Clock MCP is a separate consumer interface.
 ## Capture during a shoot
 
 1. Use `GET /v1/shoots` to list the person's shoots. Create a new one with
-   `PUT /v1/shoots/{slug}`. The initial filename format and defaults are fixed
-   on create. A retry with the same settings returns the existing shoot.
-2. Use `GET /v1/shoots/{slug}` to reopen a shoot and see saved photos, clock
-   defaults, the selected `locationId` and `location`, and the suggested `nextLastFrameId`.
-   Show the literal filename preview in the UI.
+   `PUT /v1/shoots/{slug}`. Include the camera clock settings if known.
+   A retry with the same settings returns the existing shoot.
+2. Use `GET /v1/shoots/{slug}` to reopen a shoot and see saved photos and the
+   saved clock defaults and suggested `nextLastFrameId`. Show the literal
+   filename preview in the UI.
+   A shoot is a `photos_groups` row of type `batch`, with photos linked through
+   `photos_groups_join`.
 3. On **Record photo**, generate a UUID and capture an ISO 8601 phone timestamp.
    POST them with the last frame ID. Reuse the UUID on network retries. AWIM
    saves a photo and its batch membership together. Show the saved frame range
@@ -35,21 +37,31 @@ Example shoot settings for `PUT /v1/shoots/december-test`:
   "filenameSuffix": "-HDR",
   "defaultBracketSize": 5,
   "CamTimeError": 3,
-  "TZOffset": -5
+  "TZOffset": -5.5
 }
 ```
 
-`CamTimeError` is seconds, positive when the camera clock is ahead. `TZOffset`
-is signed hours east of UTC and accepts fractional hours such as `-3.5`.
-Omitted photo clock settings inherit the shoot defaults. Explicit photo values,
-including `null`, override them.
+Call `GET /v1/locations` to list selectable town squares. To apply settings
+to all photos currently in a shoot, send the fields to change to
+`PATCH /v1/shoots/{slug}`, for example:
 
-Call `GET /v1/locations` to list selectable town squares with `locationId`,
-`name`, `latitude`, and `longitude`. Send `{"locationId": 12}` to
-`PATCH /v1/shoots/{slug}` to assign that center to existing and future photos.
-Send `{"locationId": null}` to clear the selection and let clustering assign
-locations again. Each photo returns `locationId` and `distanceFromCenter` in
-meters. The distance is null while either coordinate pair is missing.
+```json
+{"CamTimeError": 3, "TZOffset": -5.5, "locationId": 12}
+```
+
+`CamTimeError` is in seconds and is positive when the camera runs ahead.
+`TZOffset` is signed hours east of UTC. New photos inherit the saved shoot
+clock defaults for fields omitted from `measurements`. Supply a value or
+explicit `null` there to override a default for one photo.
+
+The bulk request updates the supplied clock defaults on the shoot and copies
+them to its current photos. `locationId` is applied to the current photos
+only. The UI can supply it at the top level when it creates another photo.
+Omitted fields in the bulk request leave their values alone. Explicit `null`
+clears the field. Each photo returns `locationId` and `distanceFromCenter` in
+meters. A town square on a managed shoot photo survives automatic clustering.
+Clear `locationId` to allow reassignment. Existing AWIM tags keep the
+calculated values from when they were generated.
 
 Example body for `POST /v1/shoots/december-test/photos`:
 

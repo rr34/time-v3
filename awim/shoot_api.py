@@ -63,8 +63,8 @@ class Shoot(ClockSettings):
     defaultBracketSize: Annotated[int, Field(ge=1, le=999)] = 1
 
 
-class ShootLocation(CaptureModel):
-    locationId: Annotated[int, Field(gt=0)] | None
+class BatchPhotoSettings(ClockSettings):
+    locationId: Annotated[int, Field(gt=0)] | None = None
 
 
 class Measurements(ClockSettings):
@@ -97,6 +97,7 @@ class Measurements(ClockSettings):
 
 class Capture(CaptureModel):
     requestId: UUID
+    locationId: Annotated[int, Field(gt=0)] | None = None
     recordedAtUtc: AwareDatetime
     lastFrameId: Frame
     firstFrameId: Frame | None = None
@@ -134,10 +135,8 @@ def shoot_response(shoot, rows):
         "slug": shoot["ShootSlug"], "name": shoot["GroupName"],
         "filenamePrefix": shoot["FilenamePrefix"], "frameDigits": digits,
         "filenameSuffix": shoot["FilenameSuffix"], "defaultBracketSize": shoot["DefaultBracketSize"],
-        "nextLastFrameId": next_frame, "photos": photos,
         "CamTimeError": shoot["CamTimeError"], "TZOffset": shoot["TZOffset"],
-        "locationId": shoot["LocationID"],
-        "location": location_response(shoot) if shoot["LocationID"] is not None else None,
+        "nextLastFrameId": next_frame, "photos": photos,
     }
 
 
@@ -163,7 +162,7 @@ def put_shoot(slug: Slug, payload: Shoot, owner: Owner):
                 shoot = DBshoots.create_shoot(
                     cursor, owner, slug, payload.name, payload.filenamePrefix,
                     payload.frameDigits, payload.filenameSuffix, payload.defaultBracketSize,
-                    payload.CamTimeError, payload.TZOffset,
+                    {"CamTimeError": payload.CamTimeError, "TZOffset": payload.TZOffset},
                 )
             return checked_shoot_response(shoot, payload, DBshoots.photos(cursor, shoot["GroupID"]))
     except mariadb.IntegrityError:
@@ -213,20 +212,33 @@ def assign_photo_location(cursor, photo, center):
     })
 
 
+def require_town_square(cursor, location_id):
+    if location_id is None:
+        return None
+    center = DBshoots.location_center(cursor, location_id)
+    if (not center or center["LocationType"] != "town_square"
+            or center["CenterLatitude"] is None or center["CenterLongitude"] is None):
+        raise HTTPException(422, "Choose a town square with center coordinates")
+    return center
+
+
 @router.patch("/{slug}")
-def set_location(slug: Slug, payload: ShootLocation, owner: Owner):
+def apply_photo_settings(slug: Slug, payload: BatchPhotoSettings, owner: Owner):
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(422, "Provide at least one photo setting")
+    change_location = "locationId" in updates
+    location_id = updates.pop("locationId", None)
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug, lock=True)
-        center = None
-        if payload.locationId is not None:
-            center = DBshoots.location_center(cursor, payload.locationId)
-            if (not center or center["LocationType"] != "town_square"
-                    or center["CenterLatitude"] is None or center["CenterLongitude"] is None):
-                raise HTTPException(422, "Choose a town square with center coordinates")
+        center = require_town_square(cursor, location_id)
         group_id = shoot["GroupID"]
-        for photo in DBshoots.set_shoot_location(cursor, group_id, payload.locationId):
-            assign_photo_location(cursor, photo, center)
-        return shoot_response(require_shoot(cursor, owner, slug), DBshoots.photos(cursor, group_id))
+        DBshoots.update_shoot_clock(cursor, group_id, updates)
+        for photo in DBshoots.photos_for_bulk_edit(cursor, group_id):
+            DBshoots.update_measurements(cursor, photo["photo_id"], updates)
+            if change_location:
+                assign_photo_location(cursor, photo, center)
+        return shoot_response({**shoot, **updates}, DBshoots.photos(cursor, group_id))
 
 
 @router.post("/{slug}/photos")
@@ -265,6 +277,7 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
             }
             if len(json.dumps(reference).encode("utf-8")) > 65535:
                 raise HTTPException(422, "Camera reference exceeds 65535 bytes")
+            center = require_town_square(cursor, payload.locationId)
             measurements = payload.measurements.model_dump()
             for field in ("CamTimeError", "TZOffset"):
                 if field not in payload.measurements.model_fields_set:
@@ -273,8 +286,7 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
                 cursor, group_id, request_id, recorded_at, reference, measurements,
             )
             photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
-            if shoot["LocationID"] is not None:
-                center = DBshoots.location_center(cursor, shoot["LocationID"])
+            if center:
                 assign_photo_location(cursor, photo, center)
                 photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
             return photo_response(photo)
@@ -296,7 +308,7 @@ def edit_photo(slug: Slug, photo_id: int, payload: Measurements, owner: Owner):
         group_id = shoot["GroupID"]
         photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
         if changes.keys() & {"Latitude", "Longitude"}:
-            location_id = shoot["LocationID"] if shoot["LocationID"] is not None else photo["LocationID"]
+            location_id = photo["LocationID"]
             center = DBshoots.location_center(cursor, location_id) if location_id is not None else None
             assign_photo_location(cursor, photo, center)
             photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)

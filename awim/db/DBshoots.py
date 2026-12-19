@@ -19,24 +19,28 @@ def transaction():
 
 def get_shoot(cursor, owner, slug, lock=False):
     cursor.execute("""
-SELECT s.*, g.GroupName, l.loc_id, l.LocationName, l.CenterLatitude, l.CenterLongitude
-FROM awim_shoots s
-JOIN photos_groups g ON g.group_id = s.GroupID AND g.GroupType = 'batch'
-LEFT JOIN locations l ON l.loc_id = s.LocationID
-WHERE s.OwnerKey = ? AND s.ShootSlug = ?
+SELECT g.*, g.group_id AS GroupID, g.GroupSlug AS ShootSlug
+FROM photos_groups g
+WHERE g.GroupType = 'batch' AND g.OwnerKey = ? AND g.GroupSlug = ?
 """ + (" FOR UPDATE" if lock else ""), (owner, slug))
     return cursor.fetchone()
 
 
-def create_shoot(cursor, owner, slug, name, prefix, digits, suffix, bracket_size, camera_time_error, tz_offset):
-    cursor.execute("INSERT INTO photos_groups (GroupName, GroupType) VALUES (?, 'batch')", (name,))
-    group_id = cursor.lastrowid
+def create_shoot(cursor, owner, slug, name, prefix, digits, suffix, bracket_size, clock_settings):
     cursor.execute("""
-INSERT INTO awim_shoots
-    (GroupID, OwnerKey, ShootSlug, FilenamePrefix, FrameDigits, FilenameSuffix, DefaultBracketSize, CamTimeError, TZOffset)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-""", (group_id, owner, slug, prefix, digits, suffix, bracket_size, camera_time_error, tz_offset))
+INSERT INTO photos_groups
+    (GroupName, GroupType, GroupSlug, OwnerKey, FilenamePrefix, FrameDigits, FilenameSuffix,
+     DefaultBracketSize, CamTimeError, TZOffset)
+VALUES (?, 'batch', ?, ?, ?, ?, ?, ?, ?, ?)
+""", (name, slug, owner, prefix, digits, suffix, bracket_size,
+      clock_settings["CamTimeError"], clock_settings["TZOffset"]))
     return get_shoot(cursor, owner, slug)
+
+
+def update_shoot_clock(cursor, group_id, clock_settings):
+    if clock_settings:
+        assignments = ", ".join(f"{column} = ?" for column in clock_settings)
+        cursor.execute(f"UPDATE photos_groups SET {assignments} WHERE group_id = ?", (*clock_settings.values(), group_id))
 
 
 def photos(cursor, group_id):
@@ -75,9 +79,8 @@ FOR UPDATE
 
 def list_shoots(cursor, owner):
     cursor.execute("""
-SELECT s.ShootSlug AS slug, g.GroupName AS name FROM awim_shoots s
-JOIN photos_groups g ON g.group_id = s.GroupID AND g.GroupType = 'batch'
-WHERE s.OwnerKey = ? ORDER BY s.GroupID DESC
+SELECT GroupSlug AS slug, GroupName AS name FROM photos_groups
+WHERE GroupType = 'batch' AND OwnerKey = ? ORDER BY group_id DESC
 """, (owner,))
     return cursor.fetchall()
 
@@ -106,8 +109,7 @@ FROM locations WHERE loc_id = ?
     return cursor.fetchone()
 
 
-def set_shoot_location(cursor, group_id, location_id):
-    cursor.execute("UPDATE awim_shoots SET LocationID = ? WHERE GroupID = ?", (location_id, group_id))
+def photos_for_bulk_edit(cursor, group_id):
     cursor.execute("""
 SELECT p.photo_id, p.Latitude, p.Longitude
 FROM photos_groups_join pg JOIN photos_awim p ON p.photo_id = pg.PhotoID

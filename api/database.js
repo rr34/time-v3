@@ -30,7 +30,7 @@ export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock"
   const param = useSlug ? groupSlug.trim() : groupId;
 
   const managedShootFilter = normalizedGroupType === "batch"
-    ? "AND NOT EXISTS (SELECT 1 FROM awim_shoots s WHERE s.GroupID = g.group_id)"
+    ? "AND g.OwnerKey IS NULL"
     : "";
 
   const query = `

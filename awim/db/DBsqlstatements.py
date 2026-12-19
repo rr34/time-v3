@@ -39,8 +39,9 @@ WHERE Latitude IS NOT NULL
 AND Longitude IS NOT NULL
 AND NOT EXISTS (
     SELECT 1 FROM photos_groups_join pg
-    JOIN awim_shoots s ON s.GroupID = pg.GroupID
-    WHERE pg.PhotoID = photos_awim.photo_id AND s.LocationID IS NOT NULL
+    JOIN photos_groups g ON g.group_id = pg.GroupID AND g.GroupType = 'batch' AND g.OwnerKey IS NOT NULL
+    JOIN locations l ON l.loc_id = photos_awim.LocationID AND l.LocationType = 'town_square'
+    WHERE pg.PhotoID = photos_awim.photo_id
 );
 """, result_type='listdictionaries')
 
@@ -191,8 +192,9 @@ SET LocationID = ?, DistanceFromCenter = ?
 WHERE photo_id = ?
 AND NOT EXISTS (
     SELECT 1 FROM photos_groups_join pg
-    JOIN awim_shoots s ON s.GroupID = pg.GroupID
-    WHERE pg.PhotoID = photos_awim.photo_id AND s.LocationID IS NOT NULL
+    JOIN photos_groups g ON g.group_id = pg.GroupID AND g.GroupType = 'batch' AND g.OwnerKey IS NOT NULL
+    JOIN locations l ON l.loc_id = photos_awim.LocationID AND l.LocationType = 'town_square'
+    WHERE pg.PhotoID = photos_awim.photo_id
 );
 """, update_rows, result_type='updatedb', many=True)
 
