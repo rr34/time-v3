@@ -91,6 +91,7 @@ class Capture(CaptureModel):
     lastFrameId: Frame
     firstFrameId: Frame | None = None
     bracketSize: Annotated[int, Field(ge=1, le=999)] | None = None
+    candidateImageStems: list[Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^/\\]+$")]] | None = Field(default=None, max_length=999)
     measurements: Measurements = Field(default_factory=Measurements)
 
 
@@ -127,7 +128,7 @@ def photo_response(row):
     return {
         "photoId": row["photo_id"], "requestId": row["CaptureRequestID"],
         "recordedAtUtc": timestamp, "cameraReference": json.loads(row["CameraReference"]),
-        "basename": row["Basename"], "cameraFilenames": json.loads(row["CamFilenames"] or "[]"),
+        "basename": row["Basename"], "uploadedFilename": row["UploadedFilename"],
         "measurements": {field: row.get(field) for field in Measurements.model_fields},
     }
 
@@ -192,16 +193,27 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
                 value is not None and len(value) > digits for value in (payload.firstFrameId, payload.lastFrameId)
             ):
                 raise HTTPException(422, "Frame range must fit the shoot filename format")
+            candidate_stems = payload.candidateImageStems
+            if candidate_stems is None:
+                prefix, suffix = shoot["FilenamePrefix"], shoot["FilenameSuffix"]
+                size = last - first + 1
+                estimated_bytes = size * (len(json.dumps(prefix + suffix)) + digits + 2)
+                candidate_stems = [
+                    f"{prefix}{frame:0{digits}d}{suffix}" for frame in range(first, last + 1)
+                ] if estimated_bytes < 65000 else []
             reference = {
                 "firstFrameId": str(first).zfill(digits), "lastFrameId": str(last).zfill(digits),
                 "bracketSize": last - first + 1,
+                "candidateImageStems": list(dict.fromkeys(candidate_stems)),
             }
+            if len(json.dumps(reference).encode("utf-8")) > 65535:
+                raise HTTPException(422, "Camera reference exceeds 65535 bytes")
             photo_id = DBshoots.insert_photo(
                 cursor, group_id, request_id, recorded_at, reference, payload.measurements.model_dump(),
             )
             return photo_response(dict(photo_id=photo_id, CaptureRequestID=request_id,
                 MomentPhoneRecorded=recorded_at, CameraReference=json.dumps(reference),
-                Basename=None, CamFilenames=None, **payload.measurements.model_dump()))
+                Basename=None, UploadedFilename=None, **payload.measurements.model_dump()))
     except mariadb.IntegrityError:
         raise HTTPException(409, "Capture request ID is already in use") from None
 
@@ -222,29 +234,37 @@ def edit_photo(slug: Slug, photo_id: int, payload: Measurements, owner: Owner):
 
 def image_stem(filename):
     path = Path(filename)
-    if path.name != filename or "\\" in filename or "\x00" in filename or path.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+    if len(filename) > 255 or path.name != filename or "\\" in filename or "\x00" in filename or path.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
         raise HTTPException(422, "Use a PNG or JPEG filename without a directory")
     return path.stem
 
 
-def match_candidates(shoot, rows, stem):
+def match_candidates(shoot, rows, filename):
+    stem = image_stem(filename)
     pattern = f'{re.escape(shoot["FilenamePrefix"])}([0-9]{{{shoot["FrameDigits"]}}}){re.escape(shoot["FilenameSuffix"])}'
     parsed = re.fullmatch(pattern, stem)
     photos = [photo_response(row) for row in rows]
-    exact = [photo for photo in photos if stem in photo["cameraFilenames"]]
-    if exact or parsed is None:
-        return exact
-    frame = int(parsed[1])
-    return [photo for photo in photos if not photo["basename"]
-            and int(photo["cameraReference"]["firstFrameId"]) <= frame <= int(photo["cameraReference"]["lastFrameId"])]
+    uploaded = [photo for photo in photos if photo["uploadedFilename"] == filename]
+    if uploaded:
+        return uploaded
+    frame = int(parsed[1]) if parsed else None
+    candidates = []
+    for photo in photos:
+        if photo["basename"]:
+            continue
+        reference = photo["cameraReference"]
+        if stem in reference.get("candidateImageStems", []) or (
+            frame is not None and int(reference["firstFrameId"]) <= frame <= int(reference["lastFrameId"])
+        ):
+            candidates.append(photo)
+    return candidates
 
 
 @router.post("/{slug}/match")
 def match_upload(slug: Slug, payload: Match, owner: Owner):
-    stem = image_stem(payload.filename)
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug)
-        candidates = match_candidates(shoot, DBshoots.photos(cursor, shoot["GroupID"]), stem)
+        candidates = match_candidates(shoot, DBshoots.photos(cursor, shoot["GroupID"]), payload.filename)
     status = "matched" if len(candidates) == 1 else "ambiguous" if candidates else "unmatched"
     return {"status": status, "candidates": candidates}
 
@@ -255,7 +275,8 @@ def finalize_photo(
     confirm_match: Annotated[bool, Form()] = False,
     camera_capture_utc: Annotated[AwareDatetime | None, Form()] = None,
 ):
-    stem = image_stem(image.filename or "")
+    filename = image.filename or ""
+    stem = image_stem(filename)
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug, lock=True)
         group_id = shoot["GroupID"]
@@ -263,10 +284,10 @@ def finalize_photo(
         if photo is None or not photo["CaptureRequestID"]:
             raise HTTPException(404, "Captured photo not found")
         if photo["Basename"]:
-            if json.loads(photo["CamFilenames"] or "[]") == [stem]:
-                return {"photoId": photo_id, "basename": photo["Basename"], "awimTag": json.loads(photo["awimTag"])}
+            if photo["UploadedFilename"] == filename:
+                return {"photoId": photo_id, "basename": photo["Basename"], "uploadedFilename": filename, "awimTag": json.loads(photo["awimTag"])}
             raise HTTPException(409, "Photo already finalized using another image")
-        candidates = match_candidates(shoot, DBshoots.photos(cursor, group_id), stem)
+        candidates = match_candidates(shoot, DBshoots.photos(cursor, group_id), filename)
         if any(candidate["basename"] for candidate in candidates):
             raise HTTPException(409, "Image already assigned to another photo")
         if not confirm_match and [candidate["photoId"] for candidate in candidates] != [photo_id]:
@@ -301,5 +322,5 @@ def finalize_photo(
                 derived.update(Basename=basename, awimTag=json.dumps(tag, allow_nan=False))
             except (ValueError, TypeError, KeyError, OSError) as error:
                 raise HTTPException(422, f"Unable to tag photo: {error}") from None
-        DBsqlstatements.update_scratchpad(tag, derived, stem, cursor=cursor)
-        return {"photoId": photo_id, "basename": basename, "awimTag": tag}
+        DBsqlstatements.update_scratchpad(tag, derived, filename, cursor=cursor)
+        return {"photoId": photo_id, "basename": basename, "uploadedFilename": filename, "awimTag": tag}

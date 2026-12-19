@@ -26,7 +26,7 @@ Notes:
 - All tasks run synchronously in-process and assume local files are prepared.
 
 For an HDR photo, record the possible finished-image stems in
-`photos_awim.CamFilenames`. Stage one finished image whose stem matches
+`photos_awim.CameraReference.candidateImageStems`. Stage one finished image whose stem matches
 an entry before running `generate-image-tags`. The matched stem supplies
 the camera portion of a new `Basename`. After successful tagging,
-`CamFilenames` holds just the matched stem. An existing `Basename` is reused.
+`UploadedFilename` holds the original filename, including its extension. An existing `Basename` is reused.

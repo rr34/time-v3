@@ -214,7 +214,6 @@ const photoColumnRenames = {
 };
 
 const photoColumnTypes = {
-  CamFilenames: "longtext",
   awimTag: "longtext",
   AzRefObj_OneSideActualAz: "decimal(7,2)",
   AzRefObj_GuessAz: "decimal(7,2)",
@@ -321,6 +320,30 @@ async function photoIdentity(connection, version) {
   return rows;
 }
 
+async function verifyCameraReferences(connection, hasLegacyStems) {
+  const legacy = hasLegacyStems ? ", CamFilenames" : "";
+  const [rows] = await connection.query(`
+    SELECT photo_id, CameraReference${legacy} FROM photos_awim
+    WHERE CameraReference IS NOT NULL ${hasLegacyStems ? "OR CamFilenames IS NOT NULL" : ""}
+  `);
+  for (const row of rows) {
+    const reference = JSON.parse(row.CameraReference ?? "{}");
+    if (!reference || typeof reference !== "object" || Array.isArray(reference)) {
+      throw new Error(`Expected a CameraReference object for photo ${row.photo_id}.`);
+    }
+    const oldStems = JSON.parse(row.CamFilenames ?? "null");
+    if (oldStems !== null && reference.candidateImageStems !== undefined &&
+        !isDeepStrictEqual(oldStems, reference.candidateImageStems)) {
+      throw new Error(`Conflicting legacy and reference stems for photo ${row.photo_id}.`);
+    }
+    const stems = reference.candidateImageStems;
+    if ((!hasLegacyStems || stems !== undefined) &&
+        (!Array.isArray(stems) || stems.some((stem) => typeof stem !== "string" || !stem.trim()))) {
+      throw new Error(`Invalid candidate image stems for photo ${row.photo_id}.`);
+    }
+  }
+}
+
 async function verifyPhotos(connection, version) {
   const columns = await photoColumns(connection);
   for (const [column, type] of Object.entries(photoColumnTypes)) {
@@ -339,7 +362,8 @@ async function verifyPhotos(connection, version) {
   }
   if (version >= 3) {
     for (const [column, type] of Object.entries({
-      MomentPhoneRecorded: "datetime(3)", CameraReference: "longtext", CaptureRequestID: "char(36)",
+      MomentPhoneRecorded: "datetime(3)", CameraReference: version >= 4 ? "text" : "longtext",
+      CaptureRequestID: "char(36)", ...(version >= 4 ? { UploadedFilename: "varchar(255)" } : {}),
     })) {
       if (columns.get(column)?.type !== type) {
         throw new Error(`Expected photos_awim.${column} to have type ${type}.`);
@@ -349,6 +373,14 @@ async function verifyPhotos(connection, version) {
       SELECT GroupID, OwnerKey, ShootSlug, FilenamePrefix, FrameDigits, FilenameSuffix, DefaultBracketSize
       FROM awim_shoots LIMIT 0
     `);
+  }
+  if (version >= 4) {
+    if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
+    await verifyCameraReferences(connection, false);
+    return columns;
+  }
+  if (columns.get("CamFilenames")?.type !== "longtext") {
+    throw new Error("Expected photos_awim.CamFilenames to have type longtext.");
   }
   const [filenames] = await connection.query(`
     SELECT photo_id, CamFilenames FROM photos_awim
@@ -412,6 +444,13 @@ async function migrate(mode) {
       if (migration.version === 2 && (mode !== "--plan" || version >= 1)) {
         await preflightPhotoCleanup(connection);
       }
+      if (migration.version === 4 && (mode !== "--plan" || version >= 3)) {
+        const columns = await photoColumns(connection);
+        if (columns.has("CamFilenames")) {
+          await verifyPhotos(connection, 3);
+          await verifyCameraReferences(connection, true);
+        }
+      }
       console.log(`${mode === "--plan" ? "Pending" : "Applying"} ${migration.label}`);
       if (mode === "--plan") continue;
 
@@ -429,7 +468,7 @@ async function migrate(mode) {
           throw new Error("Preserved photo metadata changed during the migration.");
         }
       }
-      if (migration.version === 3) await verifyPhotos(connection, 3);
+      if (migration.version >= 3) await verifyPhotos(connection, migration.version);
       await connection.query(`
         CREATE TABLE IF NOT EXISTS database_meta (
           singleton TINYINT NOT NULL PRIMARY KEY CHECK (singleton = 1),

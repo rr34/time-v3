@@ -2,6 +2,37 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0004: separate-photo-reference-and-upload
+-- Pause capture and photo writers. The ALTER takes a metadata lock.
+-- Legacy stems are candidates. The original upload filename is unknown.
+-- The runner validates the old JSON before the replayable backfill and drop.
+
+ALTER TABLE photos_awim
+  ADD COLUMN IF NOT EXISTS UploadedFilename VARCHAR(255) NULL
+    COMMENT 'Original filename of the uploaded image, including its extension.';
+
+SET @merge_camera_references = IF(
+  EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'photos_awim' AND COLUMN_NAME = 'CamFilenames'),
+  'UPDATE photos_awim SET CameraReference = JSON_SET(COALESCE(CameraReference, JSON_OBJECT()),
+    ''$.candidateImageStems'', JSON_EXTRACT(CamFilenames, ''$''))
+    WHERE CamFilenames IS NOT NULL AND JSON_CONTAINS_PATH(COALESCE(CameraReference, JSON_OBJECT()),
+    ''one'', ''$.candidateImageStems'') = 0',
+  'DO 0'
+);
+PREPARE merge_camera_references FROM @merge_camera_references;
+EXECUTE merge_camera_references;
+DEALLOCATE PREPARE merge_camera_references;
+
+UPDATE photos_awim
+SET CameraReference = JSON_SET(CameraReference, '$.candidateImageStems', JSON_ARRAY())
+WHERE CameraReference IS NOT NULL AND JSON_CONTAINS_PATH(CameraReference, 'one', '$.candidateImageStems') = 0;
+
+ALTER TABLE photos_awim
+  MODIFY COLUMN CameraReference TEXT NULL COMMENT 'Bracket frame IDs, effective size, and candidate image stems.',
+  DROP COLUMN IF EXISTS CamFilenames;
+-- end migration 0004
+
 -- migration 0003: awim-shoot-capture
 -- Additive. The ALTER takes a metadata lock. Replay is safe after interruption.
 

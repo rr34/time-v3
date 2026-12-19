@@ -19,6 +19,8 @@ retaining separate runtime services:
 
 Each service keeps its own environment file: `client/.env`, `api/.env`, and
 `awim/.env`. These files are ignored by Git.
+For a new AWIM setup, copy `awim/.env.example` to `awim/.env` and fill in
+the MariaDB credentials.
 
 ```bash
 # Client

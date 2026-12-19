@@ -1,6 +1,6 @@
 # AWIM capture API for Time V3 Agent
 
-Apply migration 0003 with the [production runbook](../../README.md#production-updates).
+Apply migrations through 0004 with the [production runbook](../../README.md#production-updates).
 Restart AWIM and the Node clock API after verification. Configure
 `AWIM_CAPTURE_TOKEN` in AWIM and the same service credential in the Agent
 backend. The Agent backend sends `Authorization: Bearer <token>` and
@@ -60,7 +60,10 @@ Example body for `POST /v1/shoots/december-test/photos`:
 }
 ```
 
-That record covers `381` through `385`. Frame IDs travel as strings.
+That record covers `381` through `385`. The returned `cameraReference`
+contains the effective range, bracket size, and `candidateImageStems`. You
+can supply explicit `candidateImageStems` when recording; large ranges can
+be matched by frame number without materializing every stem. Frame IDs travel as strings.
 Use `bracketSize: 1` for a single shot. Supply `firstFrameId` to override
 the start of the range. `PATCH /v1/shoots/{slug}/photos/{photoId}` accepts
 the measurement fields directly and edits an unfinished record. The public `/openapi.json` document describes the full request shapes.
@@ -80,7 +83,9 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    timestamp stays separate and does not drive matching or calculations.
 3. AWIM loads the bundled [Sony a7 III / Sony 20 mm calibration](../calibrations/sony-a7-iii-20mm.json),
    runs the existing tagger, and returns `photoId`, `basename`, and
-   `awimTag`. It saves the actual matched stem in `CamFilenames`.
+   `awimTag` plus `uploadedFilename`. AWIM saves the full original filename
+   in `UploadedFilename`, even when a manually confirmed upload has a different
+   stem from the planned candidates.
    Finalization accepts PNG and JPEG up to 100 MiB and uses the image as
    supplied. It does not publish to a public clock or keep a copy of the image.
 

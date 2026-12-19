@@ -72,12 +72,19 @@ def generate_image_tags(group_id: AnyStr) -> None:
     planned = []
     claimed = set()
     for photo in photos:
-        camera_filenames = json.loads(photo['CamFilenames']) if photo['CamFilenames'] is not None else []
+        reference = json.loads(photo['CameraReference'] or '{}')
+        camera_filenames = reference.get('candidateImageStems', [])
         if not isinstance(camera_filenames, list) or any(
             not isinstance(name, str) or not name.strip() for name in camera_filenames
         ):
-            raise ValueError(f"Invalid CamFilenames for photo {photo['photo_id']}.")
-        matches = [path for stem in camera_filenames for path in image_paths.get(stem, [])]
+            raise ValueError(f"Invalid candidate image stems for photo {photo['photo_id']}.")
+        if photo['UploadedFilename']:
+            uploaded_filename = photo['UploadedFilename']
+            stem = os.path.splitext(uploaded_filename)[0]
+            matches = [path for path in image_paths.get(stem, [])
+                       if os.path.basename(path) == uploaded_filename]
+        else:
+            matches = [path for stem in set(camera_filenames) for path in image_paths.get(stem, [])]
         if not matches:
             print(f"No working image for photo {photo['photo_id']}: {camera_filenames}")
             continue
@@ -105,7 +112,7 @@ def generate_image_tags(group_id: AnyStr) -> None:
 
         dev_dict['Basename'] = photo_basename
         dev_dict['awimTag'] = json.dumps(awim_tag, indent=4, sort_keys=True)
-        DBsqlstatements.update_scratchpad(awim_tag, dev_dict, camera_basename)
+        DBsqlstatements.update_scratchpad(awim_tag, dev_dict, os.path.basename(image_path))
 
 
 def lightroom_timelapse_XMP_process():

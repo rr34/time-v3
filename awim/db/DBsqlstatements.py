@@ -8,14 +8,14 @@ def insert_camfilenames(camfilenames: List[str]) -> None:
     if not camfilenames:
         return
     DBfunctions.sql_execute("""
-INSERT INTO photos_awim (CamFilenames)
+INSERT INTO photos_awim (CameraReference)
 VALUES (?) ;
-""", [(json.dumps([name]),) for name in camfilenames], result_type='updatedb', many=True)
+""", [(json.dumps({"candidateImageStems": [name]}),) for name in camfilenames], result_type='updatedb', many=True)
 
 
 def get_batch_photos(group_id):
     return DBfunctions.sql_execute("""
-SELECT p.photo_id, p.SiteName, p.Basename, p.CamFilenames,
+SELECT p.photo_id, p.SiteName, p.Basename, p.CameraReference, p.UploadedFilename,
        p.Latitude, p.Longitude, p.PhotoMSL, p.TerrainElevation, p.PhotoAGL,
        p.PhotoAGLDescription, p.CamTimeError, p.AzSource, p.ArtSource,
        p.Azimuth, p.Artifae, p.AzRefObj_Shape, p.AzRefObj_GuessAz,
@@ -380,7 +380,7 @@ ON DUPLICATE KEY UPDATE
 
 
 # Duplicate data, but this puts the calculated values in the DB for a table view of how the awim tag values were calculated.
-def update_scratchpad(AWIMtag_dictionary, dev_dict, camera_basename, cursor=None):
+def update_scratchpad(AWIMtag_dictionary, dev_dict, uploaded_filename, cursor=None):
     momentcapture = formatters.format_datetime(AWIMtag_dictionary['awim Capture Moment'], 'to string for mysql')
     basename = dev_dict['Basename']
     photomsl = AWIMtag_dictionary['awim Location MSL']
@@ -390,7 +390,7 @@ def update_scratchpad(AWIMtag_dictionary, dev_dict, camera_basename, cursor=None
     awimtag = dev_dict['awimTag']
     dbid = AWIMtag_dictionary['awim DB id']
 
-    qms_tuple = (momentcapture, basename, json.dumps([camera_basename]), photomsl,
+    qms_tuple = (momentcapture, basename, uploaded_filename, photomsl,
                  one_side_actual_az, snapped_az, azart[0], azart[1], awimtag, dbid)
 
     statement = """
@@ -398,7 +398,7 @@ UPDATE photos_awim
 SET
     MomentCapture = ?,
     Basename = ?,
-    CamFilenames = ?,
+    UploadedFilename = ?,
     PhotoMSL = ?,
     AzRefObj_OneSideActualAz = COALESCE(?, AzRefObj_OneSideActualAz),
     AzRefObj_SnappedAz = ?,
