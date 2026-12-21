@@ -5,6 +5,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { getPhotosByGroup } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
+import { createClockAdminRouter } from "./clock-admin.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,6 +29,11 @@ const mediaBaseUrl = process.env.CLOCK_MEDIA_BASE_URL?.trim().replace(/\/+$/u, "
 if (mediaBaseUrl && new URL(mediaBaseUrl).origin !== mediaBaseUrl) {
   throw new Error("CLOCK_MEDIA_BASE_URL must be the origin of the clock image Worker.");
 }
+
+// Management is server-to-server. Authenticate before reading an upload body.
+app.use("/v1/clock-admin", createClockAdminRouter({
+  token: process.env.CLOCK_ADMIN_TOKEN, mediaBaseUrl,
+}));
 
 // Middleware to parse JSON bodies
 app.use(express.json({ limit: "100mb" }));

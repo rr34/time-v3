@@ -59,6 +59,9 @@ a human-readable label and provides matching for the one-time backfill.
 
 ## Publish another photo
 
+The [clock management API](../../api/CLOCK_ADMIN.md) supports publishing
+from an authenticated backend such as Agent.
+
 After generating the AWIM tag and adding the photo to a public group, export
 the full calibrated frame as a transparent PNG. For a 3:2 landscape export,
 3240 × 2160 is a good 4K target.

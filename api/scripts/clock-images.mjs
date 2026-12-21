@@ -1,22 +1,17 @@
-import { createHash } from "node:crypto";
 import { open, readdir } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import {
   closeDatabase, getClockImageInventory, getPhotoForClockImage, setClockImageKey,
 } from "../database.js";
-import { clockImageCacheControl } from "../../cloudflare/time-v3-images/media.mjs";
+import { clockPngMaxBytes, clockR2FromEnvironment, prepareClockPng, uploadClockPng } from "../clock-image-publishing.js";
 
-const maxBytes = 100_000_000;
-const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-
-async function readClockPng(filename, tag) {
+async function readClockPng(filename) {
   const file = await open(filename, "r");
   try {
     const stats = await file.stat();
     const { size } = stats;
-    if (!stats.isFile() || size < 33 || size > maxBytes) {
+    if (!stats.isFile() || size < 33 || size > clockPngMaxBytes) {
       throw new Error("Expected a PNG file no larger than 100 MB.");
     }
     const bytes = Buffer.alloc(size);
@@ -24,49 +19,17 @@ async function readClockPng(filename, tag) {
     if (bytesRead !== size || (await file.stat()).size !== size) {
       throw new Error("Image changed while it was being read.");
     }
-    if (!bytes.subarray(0, 8).equals(pngSignature) || bytes.readUInt32BE(8) !== 13 ||
-        bytes.toString("ascii", 12, 16) !== "IHDR") throw new Error("Invalid PNG header.");
-    const width = bytes.readUInt32BE(16);
-    const height = bytes.readUInt32BE(20);
-    if (width === 0 || height === 0 || width > 12000 || height > 12000 || width * height > 100_000_000) {
-      throw new Error("PNG exceeds Cloudflare's image dimension or area limits.");
-    }
-    const [refWidth, refHeight] = tag["awim Ref Image Size in Pixels"] ?? [];
-    if (!(refWidth > 0 && refHeight > 0) ||
-        Math.abs(width * refHeight - height * refWidth) > Math.max(width, height, refWidth, refHeight)) {
-      throw new Error("PNG aspect ratio does not match the AWIM calibration. Export the full calibrated frame.");
-    }
-    return { bytes, width, height };
+    return bytes;
   } finally {
     await file.close();
   }
 }
 
-function r2FromEnvironment() {
-  const {
-    R2_ACCOUNT_ID, R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
-  } = process.env;
-  const endpoint = R2_ENDPOINT || (R2_ACCOUNT_ID && `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`);
-  if (!endpoint || !R2_BUCKET || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY) {
-    throw new Error("Configure R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_ACCOUNT_ID or R2_ENDPOINT.");
-  }
-  return {
-    bucket: R2_BUCKET,
-    client: new S3Client({
-      endpoint, region: "auto", forcePathStyle: true,
-      requestChecksumCalculation: "WHEN_REQUIRED",
-      credentials: { accessKeyId: R2_ACCESS_KEY_ID, secretAccessKey: R2_SECRET_ACCESS_KEY },
-    }),
-  };
-}
-
 async function publish(photoId, filename, r2, replace = false) {
   const photo = await getPhotoForClockImage(photoId);
   if (!photo) throw new Error("Photo must have an AWIM tag and belong to a public clock or glockenspiel group.");
-  const tag = typeof photo.awimTag === "string" ? JSON.parse(photo.awimTag) : photo.awimTag;
-  const { bytes, width, height } = await readClockPng(filename, tag);
-  const hash = createHash("sha256").update(bytes).digest("hex");
-  const key = `clock/${photoId}/${hash}.png`;
+  const image = prepareClockPng(photo, await readClockPng(filename));
+  const { bytes, width, height, key } = image;
   if (photo.ClockImageObjectKey && photo.ClockImageObjectKey !== key && !replace) {
     throw new Error("An image is already linked. Pass --replace to publish a new version.");
   }
@@ -75,23 +38,7 @@ async function publish(photoId, filename, r2, replace = false) {
     return;
   }
 
-  const object = { Bucket: r2.bucket, Key: key };
-  try {
-    await r2.client.send(new PutObjectCommand({
-      ...object, IfNoneMatch: "*", Body: bytes, ContentType: "image/png",
-      ContentMD5: createHash("md5").update(bytes).digest("base64"),
-      CacheControl: clockImageCacheControl,
-      Metadata: { sha256: hash, width: String(width), height: String(height) },
-    }));
-  } catch (error) {
-    if (error.$metadata?.httpStatusCode !== 412) throw error;
-  }
-  const remote = await r2.client.send(new HeadObjectCommand(object));
-  if (remote.ContentLength !== bytes.length || remote.ContentType !== "image/png" ||
-      remote.Metadata?.sha256 !== hash || remote.Metadata?.width !== String(width) ||
-      remote.Metadata?.height !== String(height)) {
-    throw new Error("R2 object verification failed.");
-  }
+  await uploadClockPng(r2, image);
   if (photo.ClockImageObjectKey !== key && !await setClockImageKey(photo, key)) {
     const current = await getPhotoForClockImage(photoId);
     if (current?.ClockImageObjectKey !== key) throw new Error("Photo changed during upload. Review and retry.");
@@ -174,7 +121,7 @@ try {
     throw new Error("Usage: npm run clock-images -- backfill <directory> [--commit]\n" +
       "       npm run clock-images -- publish <photo_id> <png_file> [--replace] [--commit]");
   }
-  const r2 = values.commit ? r2FromEnvironment() : null;
+  const r2 = values.commit ? clockR2FromEnvironment() : null;
   try {
     if (isBackfill) {
       await backfill(target, r2);

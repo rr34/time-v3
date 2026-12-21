@@ -4,7 +4,7 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "check": "node --check index.js && node --check database.js && node --check db/migrate.mjs && node --check clock-images.js && node --check scripts/clock-images.mjs && node --check ../cloudflare/time-v3-images/worker.mjs",
+    "check": "node --check index.js && node --check database.js && node --check db/migrate.mjs && node --check clock-images.js && node --check clock-admin.js && node --check clock-image-publishing.js && node --check scripts/clock-images.mjs && node --check ../cloudflare/time-v3-images/worker.mjs",
     "test": "npm run check",
     "dev": "nodemon index.js",
     "start": "node index.js",
