@@ -7,29 +7,27 @@ a human-readable label and provides matching for the one-time backfill.
 
 ## Prepare and deploy
 
-1. Create the dedicated `time-v3-clock-images` R2 bucket and object read/write
+1. Use the dedicated `time-v3-astronomical-clock` R2 bucket and object read/write
    credentials scoped to it. Keep the bucket private and publish clock PNGs
    through the Worker. Keep other files, including photo originals and
    unpublished uploads, in separate storage.
-2. Enable Cloudflare Images remote transformations on the Worker custom
-   domain. Use the configuration in this directory to deploy the Worker
-   with Wrangler. If you choose a different bucket or domain, update
-   `wrangler.jsonc` and the corresponding API settings.
+2. Deploy the Worker from the repository root. Wrangler prints its public
+   URL, `https://time-v3-images.<your-subdomain>.workers.dev`. The Worker
+   requests remote image transformations through `cf.image`.
 
    ```bash
+   npx wrangler login
    npx wrangler deploy --config cloudflare/time-v3-images/wrangler.jsonc
    ```
 
 3. Apply and verify migration `0007` before restarting the updated Node API.
    Install the API dependencies from its lockfile using Node 20 or newer.
-   Use [api/.env.example](../../api/.env.example) as the template. Set
-   `CLOCK_MEDIA_BASE_URL` in the serving API's environment. Set the `R2_*`
-   variables in `api/.env` where you run the publishing command. The Worker
-   accesses R2 through its bucket binding in `wrangler.jsonc`.
+   Use [api/.env.example](../../api/.env.example) as the template. Set the
+   `R2_*` variables in `api/.env` where you run the publishing command. The
+   Worker accesses R2 through its bucket binding in `wrangler.jsonc`.
 
    ```dotenv
-   CLOCK_MEDIA_BASE_URL=https://media.timev3.com
-   R2_BUCKET=time-v3-clock-images
+   R2_BUCKET=time-v3-astronomical-clock
    R2_ACCOUNT_ID=
    R2_ACCESS_KEY_ID=
    R2_SECRET_ACCESS_KEY=
@@ -39,7 +37,9 @@ a human-readable label and provides matching for the one-time backfill.
 4. Deploy the API before the updated clock client. Rows without object keys
    still use `api/public/clockimages`. With the old client still deployed,
    publish one existing photo by ID using the command below. Check its
-   Worker URLs before backfilling the rest. Review the dry-run output.
+   original and resized PNGs directly on the Worker. Once they work, set
+   `CLOCK_MEDIA_BASE_URL` to the public URL Wrangler printed and restart
+   `tv3clock-api`. Review the dry-run output before backfilling the rest.
 
    ```bash
    npm --prefix api run clock-images -- backfill
