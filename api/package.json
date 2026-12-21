@@ -4,19 +4,21 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "check": "node --check index.js && node --check database.js && node --check db/migrate.mjs",
+    "check": "node --check index.js && node --check database.js && node --check db/migrate.mjs && node --check clock-images.js && node --check scripts/clock-images.mjs && node --check ../cloudflare/time-v3-images/worker.mjs",
     "test": "npm run check",
     "dev": "nodemon index.js",
     "start": "node index.js",
     "db:plan": "node db/migrate.mjs --plan",
     "db:migrate": "node db/migrate.mjs",
-    "db:verify": "node db/migrate.mjs --verify"
+    "db:verify": "node db/migrate.mjs --verify",
+    "clock-images": "node scripts/clock-images.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1075.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

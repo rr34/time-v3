@@ -8,8 +8,14 @@
 .aspect-container {
   position: relative;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.clock-artwork {
+  position: relative;
 }
 
 .clock-image,
@@ -18,7 +24,7 @@
   top: 0;
   left: 0;
   width: 100%;
-  height: auto;
+  height: 100%;
   object-fit: contain;
 }
 

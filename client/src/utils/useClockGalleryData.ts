@@ -20,7 +20,7 @@ export function useClockGalleryData (
   options: UseClockGalleryOptions = {}
 ) {
   const [imagesSet, setImagesSet] = useState<ImagesSet>({});
-  const [basenamesList, setBasenamesList] = useState<string[]>([]);
+  const [photoIds, setPhotoIds] = useState<string[]>([]);
   const [astroData, setAstroData] = useState<BodiesDict>({});
   const [bodiesInImages, setBodiesInImages] = useState<Record<string, BodiesDict>>({});
   const [loading, setLoading] = useState(true);
@@ -53,7 +53,7 @@ export function useClockGalleryData (
           const group = groupSlug
             ? { group_slug: groupSlug }
             : (groupId === null ? {} : { group_id: groupId });
-          const body = { ...group, ...tagFilters };
+          const body = { ...group, ...tagFilters, key_by: "photo_id" };
           const imagesRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -70,7 +70,7 @@ export function useClockGalleryData (
 
         const resolvedImagesSet = imagesSetLocal ?? {};
         setImagesSet(resolvedImagesSet);
-        setBasenamesList(Object.keys(resolvedImagesSet));
+        setPhotoIds(Object.keys(resolvedImagesSet));
 
         if (Object.keys(resolvedImagesSet).length === 0) {
           setAstroData({});
@@ -84,7 +84,8 @@ export function useClockGalleryData (
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            awims_dict: resolvedImagesSet, // use local variable, not state
+            awims_dict: Object.fromEntries(Object.entries(resolvedImagesSet)
+              .map(([photoId, { awimTag }]) => [photoId, { awimTag }])),
             momentsarray: MomentsArray,
             requestlist: ["stars", "sun", "moon", "planets"],
             MagRankAllMax: MagRankAllMax,
@@ -111,5 +112,5 @@ export function useClockGalleryData (
     fetchClockImageData();
   }, [groupKey, momentsArrayKey, enabled, imagesSetOverrideKey, groupId, groupSlug, tagFilters, hasTags]);
 
-  return { loading, basenamesList, imagesSet, astroData, bodiesInImages};
+  return { loading, photoIds, imagesSet, astroData, bodiesInImages};
 }

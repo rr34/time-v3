@@ -107,8 +107,18 @@ export interface awimTag {
 }
 
 
-export type ImagesSet = {
-  [basename: string]: {
-    awimTag: awimTag;
-  };
-};
+export interface ClockImageVariant {
+  width: number;
+  height: number;
+  url: string;
+}
+
+export interface ClockImage {
+  photoId: number;
+  basename: string | null;
+  awimTag: awimTag;
+  imageUrl: string | null;
+  imageVariants?: ClockImageVariant[];
+}
+
+export type ImagesSet = Record<string, ClockImage>;

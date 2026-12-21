@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import { getPhotosByGroup } from "./database.js";
+import { describeClockImage } from "./clock-images.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +24,10 @@ const app = express();
 const HOST = process.env.HOST || "127.0.0.1";
 const PORT = parseInt(process.env.PORT || "5000", 10);
 const AWIM_BASE_URL = process.env.AWIM_BASE_URL || "https://awim.timev3tech.com";
+const mediaBaseUrl = process.env.CLOCK_MEDIA_BASE_URL?.trim().replace(/\/+$/u, "");
+if (mediaBaseUrl && new URL(mediaBaseUrl).origin !== mediaBaseUrl) {
+  throw new Error("CLOCK_MEDIA_BASE_URL must be the origin of the clock image Worker.");
+}
 
 // Middleware to parse JSON bodies
 app.use(express.json({ limit: "100mb" }));
@@ -111,9 +116,11 @@ app.post('/getimageslist/query', async (req, res) => {
       tagsExclude,
     });
 
-    // Transform array into object keyed by Basename
-    const formatted = {};
-    for (const { Basename, awimTag } of photos) {
+    // Older clients expect labels as map keys. The clock requests stable IDs.
+    const keyByPhotoId = req.body?.key_by === "photo_id";
+    const formatted = Object.create(null);
+    for (const photo of photos) {
+      const { photo_id: photoId, Basename, awimTag } = photo;
       if (awimTag == null) {
         console.warn(`Skipping ${Basename}: awimTag is null/undefined`);
         continue;
@@ -129,7 +136,14 @@ app.post('/getimageslist/query', async (req, res) => {
         }
       }
 
-      formatted[Basename] = { awimTag: parsedAwimTag };
+      const key = keyByPhotoId ? String(photoId) : Basename;
+      if (!key) continue;
+      formatted[key] = {
+        photoId,
+        basename: Basename,
+        awimTag: parsedAwimTag,
+        ...describeClockImage(photo, mediaBaseUrl),
+      };
     }
 
     res.json(formatted);

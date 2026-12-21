@@ -1,0 +1,12 @@
+{
+  "name": "time-v3-images",
+  "main": "./worker.mjs",
+  "compatibility_date": "2026-12-20",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "media.timev3.com", "custom_domain": true }
+  ],
+  "r2_buckets": [
+    { "binding": "CLOCK_BUCKET", "bucket_name": "time-v3-clock-images" }
+  ]
+}

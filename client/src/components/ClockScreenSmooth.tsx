@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { moonSVGPath } from "../utils/functions";
 import { BodiesDict, awimTag } from "../types/interfaces";
 import ClockScreenFrame from "./ClockScreenFrame";
+import type { ClockImageVariant } from "../types/interfaces";
 import { bodyStyleMap, getSkyColorFromArtifae, radiusFromMagnitude } from "./clockScreenUtils";
 
 interface ClockScreenSmoothProps {
   MomentsArray: string[];
   imageSrc: string; // can the whole image itself be passed in here, not just the src url?
+  imageVariants?: ClockImageVariant[];
   awimtag: awimTag;
   astroData: BodiesDict;
   bodiesInImage: BodiesDict;
@@ -17,7 +19,7 @@ interface ClockScreenSmoothProps {
   GSTitle?: string;
 }
 
-function ClockScreenSmooth({ MomentsArray, imageSrc, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, GSTitle }: ClockScreenSmoothProps) {
+function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, GSTitle }: ClockScreenSmoothProps) {
   const totalFrames = MomentsArray.length;
   const totalDuration = frameDuration * totalFrames;
 
@@ -56,7 +58,7 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, awimtag, astroData, bodiesI
   const brightSideDirectionsArr: number[] = bodiesInImage?.moon?.brightsidedirections || [];
 
   return (
-    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} MomentsArray={MomentsArray} frameIndex={frameIndex} GSTitle={GSTitle}>
+    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} imageVariants={imageVariants} MomentsArray={MomentsArray} frameIndex={frameIndex} GSTitle={GSTitle}>
       {astroData && bodiesInImage && (
         <svg key={imageSrc} className="celestial-overlay" viewBox={`0 0 ${refWidth} ${refHeight}`} preserveAspectRatio="xMidYMid meet">
           <rect x="0" y="0" width={refWidth} height={refHeight} fill={sunArtifaesArr.length ? getSkyColorFromArtifae(sunArtifaesArr[0]) : "black"}>

@@ -11,7 +11,7 @@ Clock-specific request/response flow maps for the tv3 clock integration.
 6. Response JSON includes `sundaily`, `sundailydata`, `moondaily`, `moondailydata`, `newmoon time`, `newmoon angle`, `fullmoon time`, `fullmoon angle`, and `sunmoon_details`.
 
 ## /celestialinphotos End-to-End Flow (Frontend → Express → AWIM)
-1. Frontend `client/src/utils/useClockGalleryData.ts` requests `/getimageslist/query` and builds `awims_dict` keyed by `Basename`.
+1. Frontend `client/src/utils/useClockGalleryData.ts` requests `/getimageslist/query` with `key_by: "photo_id"` and builds `awims_dict` keyed by photo ID. It uses the API's image URLs to display the PNG. See the [clock image storage runbook](../../cloudflare/time-v3-images/README.md).
 2. Frontend posts to `/awim/celestialinphotos` with `awims_dict`, `momentsarray`, `requestlist`, `MagRankAllMax`, `LatDecFilter`.
 3. Express `api/index.js` allowlists `celestialinphotos` and proxies to `AWIM_BASE_URL/celestialinphotos`.
 4. AWIM `tv3clock_api.py` reads the first `awimTag` for `location` (and elevation when available) and computes astro data via `tv3clock.clockactions.get_astrodata`.

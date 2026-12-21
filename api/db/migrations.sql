@@ -2,6 +2,17 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0007: clock-image-object-keys
+-- Back up first. This replayable ALTER takes a metadata lock. Existing rows
+-- keep their labels and use local image delivery until backfilled.
+ALTER TABLE photos_awim
+  MODIFY COLUMN Basename VARCHAR(100) NULL
+    COMMENT 'Legacy human-readable AWIM label retained for reference. Use photo_id for identity and ClockImageObjectKey for storage.',
+  ADD COLUMN IF NOT EXISTS ClockImageObjectKey VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL
+    COMMENT 'R2 key for the published clock PNG. NULL until the image is published.',
+  ADD UNIQUE INDEX IF NOT EXISTS photos_awim_clock_image_key (ClockImageObjectKey);
+-- end migration 0007
+
 -- migration 0006: photo-tag-groups
 -- Pause photo/tag writers and take a backup. The drop takes a metadata lock.
 -- Replay reuses tag groups and memberships. Drop the JSON only after checking

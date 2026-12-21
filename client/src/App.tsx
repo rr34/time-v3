@@ -179,7 +179,7 @@ function App() {
         setGlockenspielLoading(true);
         setGlockenspielError(null);
 
-        const body = { group_slug: glockenspielType, group_type: "glockenspiel", ...tagFilters };
+        const body = { group_slug: glockenspielType, group_type: "glockenspiel", ...tagFilters, key_by: "photo_id" };
         const imagesRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -192,8 +192,8 @@ function App() {
         }
 
         const imagesSetLocal: ImagesSet = await imagesRes.json();
-        const basenames = Object.keys(imagesSetLocal);
-        if (basenames.length === 0) {
+        const photoIds = Object.keys(imagesSetLocal);
+        if (photoIds.length === 0) {
           throw new Error("No photos matched this group.");
         }
 
@@ -201,7 +201,7 @@ function App() {
         setGsImagesSet(imagesSetLocal);
         setGsCurrentIndex(0);
 
-        const awimTag = imagesSetLocal[basenames[0]]?.awimTag;
+        const awimTag = imagesSetLocal[photoIds[0]]?.awimTag;
         if (!awimTag) {
           throw new Error("Selected glockenspiel photo is missing awimTag.");
         }
@@ -243,14 +243,14 @@ function App() {
     };
   }, [selectedScreen, glockenspielType, nowDaily, tagFilters]);
 
-  const { loading, basenamesList, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
+  const { loading, photoIds, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
     momentsarray_animation,
     groupQuery,
     MagRankAllMax,
     LatDecFilter
   );
 
-  const gsBasenamesList = useMemo(() => Object.keys(gsImagesSet), [gsImagesSet]);
+  const gsPhotoIds = useMemo(() => Object.keys(gsImagesSet), [gsImagesSet]);
   const gsEnabled = selectedScreen === 'glockenspiel' && glockenspielMoments.length > 0;
   const {
     loading: gsLoading,
@@ -264,13 +264,13 @@ function App() {
     { enabled: gsEnabled, imagesSetOverride: gsImagesSet }
   );
 
-  const activeBasenamesList = selectedScreen === 'glockenspiel' ? gsBasenamesList : basenamesList;
+  const activePhotoIds = selectedScreen === 'glockenspiel' ? gsPhotoIds : photoIds;
   const setActiveIndex = selectedScreen === 'glockenspiel' ? setGsCurrentIndex : setCurrentIndex;
   const canRestartGlockenspiel = selectedScreen === 'glockenspiel'
     && !glockenspielLoading
     && !glockenspielError
     && glockenspielMoments.length > 0
-    && gsBasenamesList.length > 0;
+    && gsPhotoIds.length > 0;
 
   return (
     <>
@@ -351,16 +351,16 @@ function App() {
         )}
         <button
           onClick={() => {
-            if (!activeBasenamesList.length) return;
-            setActiveIndex((i) => (i - 1 + activeBasenamesList.length) % activeBasenamesList.length);
+            if (!activePhotoIds.length) return;
+            setActiveIndex((i) => (i - 1 + activePhotoIds.length) % activePhotoIds.length);
           }}
         >
           Previous
         </button>
         <button
           onClick={() => {
-            if (!activeBasenamesList.length) return;
-            setActiveIndex((i) => (i + 1) % activeBasenamesList.length);
+            if (!activePhotoIds.length) return;
+            setActiveIndex((i) => (i + 1) % activePhotoIds.length);
           }}
         >
           Next
@@ -379,13 +379,13 @@ function App() {
                       ? <p>Loading glockenspiel config...</p>
                       : glockenspielError
                         ? <p>Glockenspiel error: {glockenspielError}</p>
-                        : (!glockenspielMoments.length || !gsBasenamesList.length)
+                        : (!glockenspielMoments.length || !gsPhotoIds.length)
                           ? <p>No glockenspiel data yet.</p>
                           : <ClockGallery
                               key={`glockenspiel-${glockenspielRestartKey}`}
                               loading={gsLoading}
                               MomentsArray={glockenspielMoments}
-                              basenamesList={gsBasenamesList}
+                              photoIds={gsPhotoIds}
                               imagesSet={gsImagesSet}
                               astroData={gsAstroData}
                               bodiesInImages={gsBodiesInImages}
@@ -401,7 +401,7 @@ function App() {
                 : <ClockGallery
                     loading={loading}
                     MomentsArray={momentsarray_animation}
-                    basenamesList={basenamesList}
+                    photoIds={photoIds}
                     imagesSet={imagesSet}
                     astroData={astroData}
                     bodiesInImages={bodiesInImages}

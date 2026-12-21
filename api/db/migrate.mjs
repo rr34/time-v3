@@ -249,7 +249,8 @@ async function currentVersion(connection) {
 
 async function photoColumns(connection) {
   const [rows] = await connection.query(`
-    SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, COLUMN_KEY AS column_key
+    SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, COLUMN_KEY AS column_key,
+           IS_NULLABLE AS nullable, COLUMN_COMMENT AS comment
     FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'photos_awim'
   `);
@@ -410,6 +411,15 @@ async function verifyPhotos(connection, version) {
     }
   }
   if (version >= 6 && columns.has("Tags")) throw new Error("Legacy Tags column is still present.");
+  if (version >= 7) {
+    const key = columns.get("ClockImageObjectKey");
+    if (key?.type !== "varchar(255)" || key.nullable !== "YES" || key.column_key !== "UNI") {
+      throw new Error("Expected a nullable, unique photos_awim.ClockImageObjectKey.");
+    }
+    if (!columns.get("Basename")?.comment.startsWith("Legacy human-readable AWIM label")) {
+      throw new Error("Expected photos_awim.Basename to be documented as a legacy label.");
+    }
+  }
   if (version >= 4) {
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
     await verifyCameraReferences(connection, false);

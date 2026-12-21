@@ -108,8 +108,8 @@ async def glockenspiel(request: Request):
 async def celestialinphoto(request: Request):
     try:
         request_dict = await request.json()
-        awims_dict = request_dict['awims_dict'] # keys are basenames
-        first_key = next(iter(awims_dict)) # first basename
+        awims_dict = request_dict['awims_dict']
+        first_key = next(iter(awims_dict))
         any_awim = awims_dict[first_key]['awimTag']
         location, elevation = _get_location_and_elevation_from_awim(any_awim)
         if elevation is None:
@@ -124,9 +124,9 @@ async def celestialinphoto(request: Request):
         # (the lists version of the dictionary is just where the numpy arrays have been converted to standard python lists)
 
         bodies_inimage_dicts = {}
-        for basename, item in awims_dict.items():
+        for photo_key, item in awims_dict.items():
             bodies_inimage_dict = clockactions.get_celestialinphoto(item['awimTag'], request_dict['momentsarray'], astro_dict)
-            bodies_inimage_dicts[basename] = bodies_inimage_dict
+            bodies_inimage_dicts[photo_key] = bodies_inimage_dict
 
         response_dict = {'astro dict': astro_dict_list_type, 'bodies in images dicts': bodies_inimage_dicts}
 

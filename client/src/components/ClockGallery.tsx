@@ -1,11 +1,10 @@
-import { useState } from "react";
 import ClockScreen, { ClockScreenMode } from "./ClockScreen";
 import { BodiesDict, ImagesSet } from "../types/interfaces";
 
 interface ClockGalleryProps {
   loading: boolean;
   MomentsArray: string[];
-  basenamesList: string[];
+  photoIds: string[];
   imagesSet: ImagesSet;
   astroData: BodiesDict;
   bodiesInImages: Record<string, BodiesDict>;
@@ -17,20 +16,28 @@ interface ClockGalleryProps {
   mode?: ClockScreenMode;
   GSTitle?: string;
 }
-function ClockGallery({ loading, MomentsArray, basenamesList, imagesSet, astroData, bodiesInImages, MagRankAllMax, RepeatLimit, frameDuration, currentIndex, setCurrentIndex, mode, GSTitle }: ClockGalleryProps) {
+function ClockGallery({ loading, MomentsArray, photoIds, imagesSet, astroData, bodiesInImages, MagRankAllMax, RepeatLimit, frameDuration, currentIndex, setCurrentIndex, mode, GSTitle }: ClockGalleryProps) {
 
   if (loading) return <p>Loading image, awimtag, astroData, bodiesInImageData. This can take some minutes.</p>;
+  if (photoIds.length === 0) return <p>No clock photos matched.</p>;
+  const index = currentIndex % photoIds.length;
+  const photoId = photoIds[index];
+  const photo = imagesSet[photoId];
+  if (!photo?.imageUrl) return <p>This clock photo has no published image.</p>;
+  const apiBase = new URL(`${(import.meta.env.VITE_BACKEND_URL ?? "").replace(/\/+$/u, "")}/`, window.location.origin);
+  const imageSrc = new URL(photo.imageUrl, apiBase).href;
 
   return (
     <div>
       <ClockScreen
         MomentsArray={MomentsArray}
-        imageSrc={`${import.meta.env.VITE_BACKEND_URL}/clockimages/${basenamesList[currentIndex]}.png`}
-        awimtag={imagesSet[basenamesList[currentIndex]]['awimTag']} // JSON.parse not necessary here because the Express backend parses the json string it receives from the DB
+        imageSrc={imageSrc}
+        imageVariants={photo.imageVariants}
+        awimtag={photo.awimTag}
         astroData={astroData}
-        bodiesInImage={bodiesInImages?.[basenamesList[currentIndex]]}
+        bodiesInImage={bodiesInImages?.[photoId]}
         MagRankAllMax={MagRankAllMax}
-        onAnimationComplete={() => setCurrentIndex((currentIndex + 1) % basenamesList.length)}
+        onAnimationComplete={() => setCurrentIndex((index + 1) % photoIds.length)}
         RepeatLimit={RepeatLimit}
         frameDuration={frameDuration}
         mode={mode}
