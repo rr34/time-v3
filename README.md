@@ -63,7 +63,8 @@ python -m tv3clock.cache_runner
 Run these commands as `nate` on `hwsrv-1263600`. The live checkout is
 `/srv/time-v3-astroclock4`. Nginx serves `client/dist`, PM2 runs
 `tv3clock-api`, and systemd runs `awim.service`. Keep the production `.env`
-files, AWIM virtualenv, and `api/public/clockimages/` in this checkout.
+files and AWIM virtualenv in this checkout. Published clock images are served
+from R2 through the [clock image Worker](cloudflare/time-v3-images/README.md).
 
 ### Pull and check the release
 

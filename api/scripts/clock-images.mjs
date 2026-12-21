@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { open, readdir } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import {
@@ -168,17 +167,17 @@ try {
     options: { commit: { type: "boolean" }, replace: { type: "boolean" } },
   });
   const [mode, target, filename] = positionals;
-  const isBackfill = mode === "backfill" && positionals.length <= 2 && !values.replace;
+  const isBackfill = mode === "backfill" && positionals.length === 2 && Boolean(target) && !values.replace;
   const isPublish = mode === "publish" && positionals.length === 3 &&
     /^[1-9][0-9]*$/u.test(target) && Number.isSafeInteger(Number(target));
   if (!isBackfill && !isPublish) {
-    throw new Error("Usage: npm run clock-images -- backfill [directory] [--commit]\n" +
+    throw new Error("Usage: npm run clock-images -- backfill <directory> [--commit]\n" +
       "       npm run clock-images -- publish <photo_id> <png_file> [--replace] [--commit]");
   }
   const r2 = values.commit ? r2FromEnvironment() : null;
   try {
     if (isBackfill) {
-      await backfill(target ?? fileURLToPath(new URL("../public/clockimages", import.meta.url)), r2);
+      await backfill(target, r2);
     } else {
       await publish(Number(target), filename, r2, values.replace);
     }

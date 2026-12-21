@@ -12,7 +12,7 @@ a human-readable label and provides matching for the one-time backfill.
    through the Worker. Keep other files, including photo originals and
    unpublished uploads, in separate storage.
 2. Deploy the Worker from the repository root. Wrangler prints its public
-   URL, `https://time-v3-images.<your-subdomain>.workers.dev`. The Worker
+   URL, `https://time-v3-images.timev3.workers.dev`. The Worker
    requests remote image transformations through `cf.image`.
 
    ```bash
@@ -34,29 +34,28 @@ a human-readable label and provides matching for the one-time backfill.
    # R2_ENDPOINT can override the default S3 endpoint.
    ```
 
-4. Deploy the API before the updated clock client. Rows without object keys
-   still use `api/public/clockimages`. With the old client still deployed,
-   publish one existing photo by ID using the command below. Check its
-   original and resized PNGs directly on the Worker. Once they work, set
-   `CLOCK_MEDIA_BASE_URL` to the public URL Wrangler printed and restart
-   `tv3clock-api`. Review the dry-run output before backfilling the rest.
+4. Publish one existing photo by ID using the command below. Check its
+   original and resized PNGs directly on the Worker. Set
+   `CLOCK_MEDIA_BASE_URL=https://time-v3-images.timev3.workers.dev` in
+   the serving API's `api/.env`. For a legacy backfill, review the dry-run
+   output before uploading the PNGs from the specified directory.
 
    ```bash
-   npm --prefix api run clock-images -- backfill
-   npm --prefix api run clock-images -- backfill --commit
+   npm --prefix api run clock-images -- backfill /absolute/path/to/legacy-pngs
+   npm --prefix api run clock-images -- backfill /absolute/path/to/legacy-pngs --commit
    ```
 
-   The default directory is `api/public/clockimages`. Use an absolute path to
-   scan a different directory. The command reports missing, unmatched, and
-   ambiguous files. Only tagged photos in public clock or glockenspiel
-   groups are eligible. The backfill can be rerun to pick up unlinked rows.
+   The command reports missing, unmatched, and ambiguous files. Only tagged
+   photos in public clock or glockenspiel groups are eligible. The backfill
+   can be rerun to pick up unlinked rows.
 
-5. Open the gallery and both glockenspiels. Check a large transparent PNG
+5. Deploy or restart the API before deploying the updated clock client.
+   Photos without a published R2 key have no image URL. Open the gallery
+   and both glockenspiels. Check a large transparent PNG
    through the actual Worker at phone, HD, and UHD sizes. Verify PNG content,
    dimensions, transparency, and overlay alignment. Resized responses should
    have a successful `Cf-Resized` header. A 3240 × 2160 master fits the UHD
-   box directly and skips resizing. Keep local files available for rollback
-   until all intended photos and clients use the new delivery path.
+   box directly and skips resizing.
 
 ## Publish another photo
 

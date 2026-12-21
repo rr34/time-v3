@@ -63,19 +63,6 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 
-// Serve static images with CORS headers
-app.use("/clockimages", (req, res, next) => {
-    const origin = req.headers.origin;
-    if (allowedOrigins.includes(origin)) {
-      res.setHeader("Access-Control-Allow-Origin", origin);
-    }
-    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
-    next();
-  },
-  express.static(path.join(__dirname, "public/clockimages"))
-);
-
-
 function parseTagFilters(value) {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 100 ||

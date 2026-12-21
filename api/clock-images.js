@@ -1,7 +1,7 @@
 import { clockImageKeyPattern, clockImagePresets } from "../cloudflare/time-v3-images/media.mjs";
 
 export function describeClockImage(photo, mediaBaseUrl) {
-  const { photo_id: photoId, Basename: basename, ClockImageObjectKey: key } = photo;
+  const { photo_id: photoId, ClockImageObjectKey: key } = photo;
   if (mediaBaseUrl && typeof key === "string" && clockImageKeyPattern.test(key) &&
       key.startsWith(`clock/${photoId}/`)) {
     return {
@@ -11,6 +11,5 @@ export function describeClockImage(photo, mediaBaseUrl) {
       })),
     };
   }
-  if (basename) return { imageUrl: `clockimages/${encodeURIComponent(basename)}.png` };
   return { imageUrl: null };
 }
