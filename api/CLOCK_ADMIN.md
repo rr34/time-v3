@@ -5,9 +5,10 @@ been recorded and finalized through the existing AWIM capture API.
 
 ## Access for one Agent person
 
-1. Generate two tokens with `openssl rand -hex 32`, once for each service.
-   Set `AWIM_ADMIN_TOKEN` in Agent and Time V3's `awim/.env`. Set
-   `CLOCK_API_ADMIN_TOKEN` in Agent and Time V3's `api/.env`.
+1. Use a separate token for each service. Tokens accept 48–128 ASCII letters
+   and digits and match case exactly. `openssl rand -hex 32` generates a
+   compatible token. Set `AWIM_ADMIN_TOKEN` in Agent and Time V3's `awim/.env`.
+   Set `CLOCK_API_ADMIN_TOKEN` in Agent and Time V3's `api/.env`.
 2. Set `AWIM_ADMIN_PERSON_ID` in the Agent backend to the integer primary key
    `timev3_identity.people.person_id` for the person who manages AWIM and the
    clock. The same value is available as `person.personId` from Agent's

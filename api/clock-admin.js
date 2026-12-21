@@ -8,7 +8,7 @@ import {
   ClockImageInputError, clockPngMaxBytes, clockR2FromEnvironment, prepareClockPng, uploadClockPng,
 } from "./clock-image-publishing.js";
 
-const tokenPattern = /^[0-9a-f]{64}$/u;
+const tokenPattern = /^[A-Za-z0-9]{48,128}$/u;
 const loopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const maximumId = 2_147_483_647;
 
@@ -41,7 +41,7 @@ function photoSummary(photo, mediaBaseUrl) {
 
 export function createClockAdminRouter({ token, mediaBaseUrl }) {
   const router = express.Router();
-  const adminCredential = token?.length === 64 && tokenPattern.test(token)
+  const adminCredential = tokenPattern.test(token ?? "")
     ? Buffer.from(token) : null;
   let r2;
   let publishing = false;
@@ -52,8 +52,9 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
       return res.status(404).json({ error: "Not found." });
     }
     if (!adminCredential) return res.status(503).json({ error: "Clock management is disabled." });
-    const provided = /^Bearer ([0-9a-f]{64})$/iu.exec(req.get("Authorization") ?? "")?.[1];
-    if (!provided || !timingSafeEqual(Buffer.from(provided), adminCredential)) {
+    const provided = /^Bearer (.+)$/i.exec(req.get("Authorization") ?? "")?.[1];
+    if (provided?.length !== adminCredential.length || !tokenPattern.test(provided)
+      || !timingSafeEqual(Buffer.from(provided), adminCredential)) {
       return res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Clock admin credential required." });
     }
     next();
