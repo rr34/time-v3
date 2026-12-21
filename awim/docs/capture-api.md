@@ -115,16 +115,35 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    timestamps without an embedded offset use the saved `TZOffset` before AWIM
    subtracts `CamTimeError`. The phone
    timestamp stays separate and does not drive matching or calculations.
-3. AWIM loads the bundled [Sony a7 III / Sony 20 mm calibration](../calibrations/sony-a7-iii-20mm.json),
-   runs the existing tagger, and returns `photoId`, `basename`, and
+3. Optionally send `calibration_id` from the person's saved camera calibrations.
+   Otherwise AWIM loads the bundled [Sony a7 III / Sony 20 mm calibration](../calibrations/sony-a7-iii-20mm.json).
+   AWIM runs the tagger and returns `photoId`, `basename`, and
    `awimTag` plus `uploadedFilename`. AWIM saves the full original filename
    in `UploadedFilename`, even when a manually confirmed upload has a different
    stem from the planned candidates.
    Finalization accepts PNG and JPEG up to 100 MiB and uses the image as
    supplied. It does not publish to a public clock or keep a copy of the image.
 
-The initial API uses the bundled calibration for every shoot. Per-shoot calibration
-selection, timestamp-based matching, and public clock publishing are separate
-steps. If capture returns HTTP 503, check the server token configuration.
+If capture returns HTTP 503, check the server token configuration.
 If only finalization returns 503, check that the bundled calibration file is
 present in the deployed checkout and readable by the AWIM service.
+
+## Camera calibration
+
+Apply migration 0008 before saving or listing calibrations. Agent keeps the JPG
+in its private Files catalog and sends the same file to AWIM for fitting.
+
+- `GET /v1/calibrations` lists the authenticated person's saved calibrations.
+- `POST /v1/calibrations/fit` accepts multipart `image` (JPG), `file_id`
+  (the Agent file ID), and `measurements` (the JSON downloaded from the editor).
+- `PUT /v1/calibrations/{save_request_id}` accepts the same form and saves the
+  fit. Use a client-generated UUID and reuse it when retrying the same save.
+  AWIM assigns a separate numeric `calibrationId` for photo finalization.
+
+The version 1 measurements include `cameraName`, `lensName`, `focalLengthMm`,
+`distanceCm`, `quadrant`, `imageSize` as `[width, height]`, `targetPixel` for the
+clicked board center, and `points` as `{boardCm, pixel}` pairs. Board X increases
+rightward and board Y upward. Pixel X increases rightward and pixel Y downward
+in the upright JPG. A skipped point has `pixel: null`. Both write routes return
+`awimTag`, `calibrationId` (null during preview), and `projectedPoints` in the
+same order as the submitted points.

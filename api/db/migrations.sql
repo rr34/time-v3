@@ -2,6 +2,49 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0008: camera-calibrations
+-- Create a separate table. Existing photo and shoot writers can continue.
+-- Replay is safe if interrupted before the migration is recorded.
+CREATE TABLE IF NOT EXISTS camera_calibrations (
+  calibration_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT
+    COMMENT 'Database-generated primary key used to select the saved calibration during photo tagging.',
+  OwnerPersonID BIGINT UNSIGNED NOT NULL
+    COMMENT 'Authenticated owner from timev3_identity.people.person_id. Look up the handle and display name there.',
+  SaveRequestID CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL
+    COMMENT 'Agent-generated UUID reused when retrying the same save. Unique per owner.',
+  AgentFileID BIGINT UNSIGNED NOT NULL
+    COMMENT 'ID of the original calibration JPG in the owner''s private Agent Files catalog.',
+  ImageFilename VARCHAR(255) NOT NULL
+    COMMENT 'Original filename of the calibration JPG.',
+  ImageWidth INT UNSIGNED NOT NULL
+    COMMENT 'Width of the upright, full-resolution calibration image in pixels.',
+  ImageHeight INT UNSIGNED NOT NULL
+    COMMENT 'Height of the upright, full-resolution calibration image in pixels.',
+  CameraName VARCHAR(100) NOT NULL
+    COMMENT 'Camera name entered for this calibration.',
+  LensName VARCHAR(100) NOT NULL
+    COMMENT 'Lens name entered for this calibration.',
+  FocalLengthMm DOUBLE NOT NULL
+    COMMENT 'Focal length used for the calibration exposure, in millimeters.',
+  DistanceCm DOUBLE NOT NULL
+    COMMENT 'Measured distance from the camera to the calibration board, in centimeters.',
+  Quadrant ENUM('LB','LT','RB','RT') NOT NULL
+    COMMENT 'Grid quadrant relative to the board center: LB bottom left, LT top left, RB bottom right, RT top right.',
+  Points LONGTEXT NOT NULL
+    COMMENT 'Serialized measurement JSON: version, targetPixel for the board center, and points pairing boardCm with upright image pixel coordinates. A skipped point has a null pixel.'
+    CHECK (JSON_VALID(Points)),
+  awimTag LONGTEXT NOT NULL
+    COMMENT 'Serialized camera AWIM tag with the fitted projection coefficients and reference frame geometry used during photo tagging.'
+    CHECK (JSON_VALID(awimTag)),
+  CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    COMMENT 'Time the calibration was first saved.',
+  PRIMARY KEY (calibration_id),
+  UNIQUE KEY camera_calibrations_save_request (OwnerPersonID, SaveRequestID),
+  KEY camera_calibrations_owner (OwnerPersonID, CreatedAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  COMMENT='One row per saved camera calibration, including the source measurements and fitted AWIM tag.';
+-- end migration 0008
+
 -- migration 0007: clock-image-object-keys
 -- Back up first. This replayable ALTER takes a metadata lock. Existing rows
 -- keep their labels and use local image delivery until backfilled.

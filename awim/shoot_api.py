@@ -11,9 +11,10 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import mariadb
+from PIL.Image import DecompressionBombError
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from core import camera, formatters
 from core.geography import haversine_m
@@ -21,6 +22,7 @@ from db import DBshoots, DBsqlstatements
 
 router = APIRouter(prefix="/v1/shoots", tags=["AWIM capture"])
 locations_router = APIRouter(prefix="/v1/locations", tags=["AWIM capture"])
+calibrations_router = APIRouter(prefix="/v1/calibrations", tags=["AWIM calibration"])
 bearer = HTTPBearer(auto_error=False)
 DEFAULT_CALIBRATION_PATH = Path(__file__).resolve().parent / "calibrations" / "sony-a7-iii-20mm.json"
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
@@ -51,6 +53,84 @@ def agent_owner(
 
 
 Owner = Annotated[str, Depends(agent_owner)]
+
+
+def camera_calibration_owner(owner: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", owner) or int(owner) > 2**64 - 1:
+        raise HTTPException(400, "Camera calibration requires a Time V3 person ID")
+    return int(owner)
+
+
+@calibrations_router.get("")
+def list_calibrations(owner: Owner):
+    with DBshoots.transaction() as cursor:
+        return DBsqlstatements.list_camera_calibrations(cursor, camera_calibration_owner(owner))
+
+
+@calibrations_router.post("/fit")
+def preview_calibration(
+    owner: Owner, image: Annotated[UploadFile, File()], measurements: Annotated[str, Form()],
+    file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+):
+    return _fit_calibration(camera_calibration_owner(owner), image, measurements, file_id)
+
+
+@calibrations_router.put("/{save_request_id}")
+def save_calibration(
+    owner: Owner, save_request_id: UUID, image: Annotated[UploadFile, File()],
+    measurements: Annotated[str, Form()], file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+):
+    return _fit_calibration(camera_calibration_owner(owner), image, measurements, file_id, save_request_id)
+
+
+def _fit_calibration(owner_id, image, measurements, file_id, save_request_id=None):
+    filename = image.filename or ""
+    if len(filename) > 255 or not re.fullmatch(r"[^/\\\x00-\x1f\x7f]+\.jpe?g", filename, re.IGNORECASE):
+        raise HTTPException(415, "Choose a JPG calibration photo")
+    if len(measurements) > 1_000_000:
+        raise HTTPException(413, "Calibration measurements are too large")
+    try:
+        inputs = camera.CalibrationMeasurements.model_validate_json(measurements)
+    except ValidationError as error:
+        raise HTTPException(422, error.errors(include_input=False, include_context=False, include_url=False)) from None
+    if image.size is not None and image.size > 100 * 1024 * 1024:
+        raise HTTPException(413, "Image exceeds 100 MiB")
+    projected_points = [None] * len(inputs.points)
+    with TemporaryDirectory(prefix="awim-calibration-") as directory:
+        path = Path(directory) / "calibration.jpg"
+        with path.open("wb") as output:
+            size = 0
+            while chunk := image.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > 100 * 1024 * 1024:
+                    raise HTTPException(413, "Image exceeds 100 MiB")
+                output.write(chunk)
+        try:
+            tag, _ = camera.generate_camera_AWIM_from_json(path, inputs, projected_points=projected_points)
+            serialized_tag = json.dumps(tag, allow_nan=False)
+        except (ValueError, OSError, ArithmeticError, RuntimeError, DecompressionBombError) as error:
+            raise HTTPException(422, f"Unable to calibrate image: {error}") from None
+
+    calibration_id = None
+    if save_request_id is not None:
+        request_id = str(save_request_id)
+        points = json.dumps({
+            "version": inputs.version, "targetPixel": inputs.targetPixel,
+            "points": [point.model_dump(mode="json") for point in inputs.points],
+        }, allow_nan=False)
+        with DBshoots.transaction() as cursor:
+            saved = DBsqlstatements.save_camera_calibration(
+                cursor, owner_id, request_id, file_id, filename, inputs, points, serialized_tag,
+            )
+            if (saved is None or saved["AgentFileID"] != file_id or saved["Points"] != points
+                or saved["CameraName"] != inputs.cameraName or saved["LensName"] != inputs.lensName
+                or saved["ImageFilename"] != filename or saved["FocalLengthMm"] != inputs.focalLengthMm
+                or saved["DistanceCm"] != inputs.distanceCm or saved["Quadrant"] != inputs.quadrant
+                or (saved["ImageWidth"], saved["ImageHeight"]) != inputs.imageSize):
+                raise HTTPException(409, "This calibration save request ID was already used with different inputs")
+            calibration_id = saved["calibration_id"]
+            tag = json.loads(saved["awimTag"])
+    return {"calibrationId": calibration_id, "awimTag": tag, "projectedPoints": projected_points}
 
 
 class CaptureModel(BaseModel):
@@ -399,6 +479,7 @@ def finalize_photo(
     slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
     confirm_match: Annotated[bool, Form()] = False,
     camera_capture_utc: Annotated[AwareDatetime | None, Form()] = None,
+    calibration_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
 ):
     filename = image.filename or ""
     stem = image_stem(filename)
@@ -428,10 +509,16 @@ def finalize_photo(
                     if size > 100 * 1024 * 1024:
                         raise HTTPException(413, "Image exceeds 100 MiB")
                     output.write(chunk)
-            try:
-                calibration = json.loads(DEFAULT_CALIBRATION_PATH.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                raise HTTPException(503, "AWIM capture calibration could not be loaded") from None
+            if calibration_id is not None:
+                saved = DBsqlstatements.get_camera_calibration(cursor, camera_calibration_owner(owner), calibration_id)
+                if saved is None:
+                    raise HTTPException(404, "Camera calibration not found")
+                calibration = json.loads(saved["awimTag"])
+            else:
+                try:
+                    calibration = json.loads(DEFAULT_CALIBRATION_PATH.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    raise HTTPException(503, "AWIM capture calibration could not be loaded") from None
             if not photo["SiteName"]:
                 raise HTTPException(422, "SiteName is needed to generate the basename")
             reviewed_time = camera_capture_utc.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
@@ -439,6 +526,7 @@ def finalize_photo(
             try:
                 tag, derived = camera.generate_tag_from_exif_plus_misc(
                     str(path), calibration, photo, reviewed_time, require_capture_utc=True,
+                    require_matching_frame=calibration_id is not None,
                 )
                 capture = formatters.format_datetime(tag["awim Capture Moment"], "to string for filename")
                 basename = photo["SiteName"].replace(" ", "") + "-" + capture + "-" + stem.replace(" ", "").replace("_", "")

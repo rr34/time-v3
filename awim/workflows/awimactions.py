@@ -19,9 +19,14 @@ from core import astropytools
 def cam_calibration():
     workingpath = os.path.join(os.getcwd(), 'working')
     image_path = os.path.join(workingpath, 'calimage.jpg')
-    cal_file_path = os.path.join(workingpath, 'calspreadsheet.xlsx')
-
-    cam_AWIMtag, filename = camera.generate_camera_AWIM_from_calibration(image_path, cal_file_path)
+    measurements_path = os.path.join(workingpath, 'calibration-measurements.json')
+    if os.path.isfile(measurements_path):
+        with open(measurements_path, encoding='utf-8') as measurements:
+            cam_AWIMtag, filename = camera.generate_camera_AWIM_from_json(image_path, json.load(measurements))
+        filename = 'output_cal cam_awim.json'
+    else:
+        cal_file_path = os.path.join(workingpath, 'calspreadsheet.xlsx')
+        cam_AWIMtag, filename = camera.generate_camera_AWIM_from_calibration(image_path, cal_file_path)
 
     file_path = os.path.join(workingpath, filename)
     with open(file_path, 'w') as json_file:

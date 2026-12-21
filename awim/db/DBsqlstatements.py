@@ -458,3 +458,37 @@ where bright_star_catalogue.ConstellationFullName  = ?;
 """, qms_tuple, result_type='updatedb')
 
     return results
+
+
+def list_camera_calibrations(cursor, owner_id):
+    cursor.execute("""
+SELECT calibration_id AS calibrationId, CameraName AS cameraName, LensName AS lensName,
+       FocalLengthMm AS focalLengthMm, ImageWidth AS imageWidth, ImageHeight AS imageHeight
+FROM camera_calibrations WHERE OwnerPersonID = ? ORDER BY CreatedAt DESC, calibration_id
+""", (owner_id,))
+    return cursor.fetchall()
+
+
+def get_camera_calibration(cursor, owner_id, calibration_id):
+    cursor.execute("""
+SELECT awimTag FROM camera_calibrations WHERE OwnerPersonID = ? AND calibration_id = ?
+""", (owner_id, calibration_id))
+    return cursor.fetchone()
+
+
+def save_camera_calibration(cursor, owner_id, request_id, file_id, filename, measurements, points, tag):
+    cursor.execute("""
+INSERT INTO camera_calibrations
+    (OwnerPersonID, SaveRequestID, AgentFileID, ImageFilename, ImageWidth, ImageHeight,
+     CameraName, LensName, FocalLengthMm, DistanceCm, Quadrant, Points, awimTag)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE SaveRequestID = VALUES(SaveRequestID)
+""", (owner_id, request_id, file_id, filename, *measurements.imageSize,
+      measurements.cameraName, measurements.lensName, measurements.focalLengthMm, measurements.distanceCm,
+      measurements.quadrant, points, tag))
+    cursor.execute("""
+SELECT calibration_id, AgentFileID, ImageFilename, ImageWidth, ImageHeight, CameraName, LensName,
+       FocalLengthMm, DistanceCm, Quadrant, Points, awimTag
+FROM camera_calibrations WHERE OwnerPersonID = ? AND SaveRequestID = ?
+""", (owner_id, request_id))
+    return cursor.fetchone()

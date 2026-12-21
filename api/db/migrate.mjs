@@ -420,6 +420,21 @@ async function verifyPhotos(connection, version) {
       throw new Error("Expected photos_awim.Basename to be documented as a legacy label.");
     }
   }
+  if (version >= 8) {
+    const [calibrationColumns] = await connection.query(`
+      SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, EXTRA AS extra, COLUMN_KEY AS columnKey
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'camera_calibrations'
+    `);
+    const fields = new Map(calibrationColumns.map((column) => [column.name, column]));
+    const id = fields.get("calibration_id");
+    if (!/^bigint(?:\(20\))? unsigned$/u.test(id?.type ?? "") || id.extra !== "auto_increment" ||
+        id.columnKey !== "PRI" || !/^bigint(?:\(20\))? unsigned$/u.test(fields.get("OwnerPersonID")?.type ?? "") ||
+        fields.get("SaveRequestID")?.type !== "char(36)" || fields.get("Points")?.type !== "longtext" ||
+        fields.get("awimTag")?.type !== "longtext") {
+      throw new Error("Expected the camera_calibrations table with a numeric owner and primary key, a save request UUID, and LONGTEXT measurements and tag.");
+    }
+  }
   if (version >= 4) {
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
     await verifyCameraReferences(connection, false);

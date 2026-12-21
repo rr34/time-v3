@@ -442,9 +442,11 @@ def get_pixel_sizes(AWIMtag_dictionary, pxs, imgsize_relative=1):
 
 
 # generates the pixel coordinates of the thirds grid and top, bottom, left, right of the image, which are used in the awim tag
-def get_ref_px_sixths_grid(source_image_path, ref_px):
-    with PIL.Image.open(source_image_path) as source_image: # todo: do for jpg, not just png
-        img_pxsize = source_image.size
+def get_ref_px_sixths_grid(source_image_path, ref_px, *, image_size=None):
+    if image_size is None:
+        with PIL.Image.open(source_image_path) as source_image:
+            image_size = source_image.size
+    img_pxsize = image_size
     img_pointsize = np.subtract(img_pxsize, 1) # the size from pixel center to pixel center is 1 pixel smaller because it excludes all the edge pixels' outer halves
 
     img_half = np.divide(img_pxsize, 2)

@@ -3,6 +3,8 @@ import numpy as np
 import pandas as pd
 import os
 import PIL
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from typing import Literal
 from sklearn.preprocessing import PolynomialFeatures
 from sklearn.linear_model import LinearRegression
 from core import awimlib
@@ -71,18 +73,151 @@ def _grid_rotation_error(row_xycm, align_orientation, align1_px, align2_px, alig
 	return grid_rotation_error_degreesCCW
 
 
-# works 30 Jan 2025
+# JSON calibration
+
+class CalibrationPoint(BaseModel):
+	model_config = ConfigDict(extra='forbid')
+
+	boardCm: tuple[FiniteFloat, FiniteFloat]
+	pixel: tuple[FiniteFloat, FiniteFloat] | None
+
+
+class CalibrationMeasurements(BaseModel):
+	model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+
+	version: Literal[1]
+	cameraName: str = Field(min_length=1, max_length=100)
+	lensName: str = Field(min_length=1, max_length=100)
+	focalLengthMm: FiniteFloat = Field(gt=0)
+	distanceCm: FiniteFloat = Field(gt=0)
+	quadrant: Literal['LB', 'LT', 'RB', 'RT']
+	imageSize: tuple[int, int]
+	targetPixel: tuple[FiniteFloat, FiniteFloat]
+	points: list[CalibrationPoint] = Field(max_length=5000)
+
+
+def generate_camera_AWIM_from_json(calibration_image_path, measurements, *, projected_points=None):
+	"""Fit a calibration from clicks in the upright, full-resolution image."""
+	if not isinstance(measurements, CalibrationMeasurements):
+		measurements = CalibrationMeasurements.model_validate(measurements)
+	with PIL.Image.open(calibration_image_path) as image:
+		if image.format != 'JPEG':
+			raise ValueError('Choose a JPG calibration photo.')
+		image_size = image.size[::-1] if image.getexif().get(274) in (5, 6, 7, 8) else image.size
+	if measurements.imageSize != image_size:
+		raise ValueError('The calibration image dimensions differ from the marked image.')
+
+	width, height = image_size
+	center = (np.array(image_size) - 1) / 2
+	axis_signs = np.array([-1 if measurements.quadrant[0] == 'L' else 1,
+	                      1 if measurements.quadrant[1] == 'B' else -1])
+	portrait = height > width
+	order = [1, 0] if portrait else [0, 1]
+	reflection = np.array([-1, 1]) * axis_signs[order]
+	oriented_center = center[order]
+
+	def normalize_pixel(pixel):
+		x, y = pixel
+		if not (-0.5 <= x <= width - 0.5 and -0.5 <= y <= height - 0.5):
+			raise ValueError('A calibration click is outside the image.')
+		return oriented_center + (np.asarray(pixel)[order] - oriented_center) * reflection
+
+	rows = [{
+		'type': 'ref_point', 'misc': 'image_center', 'x_cm': 0, 'y_cm': 0,
+		'x_rec': oriented_center[0], 'y_rec': oriented_center[1],
+	}]
+	target_x, target_y = normalize_pixel(measurements.targetPixel)
+	rows.append({'type': 'align', 'misc': 'target_center', 'x_rec': target_x, 'y_rec': target_y})
+	observations = {}
+	seen = set()
+	for index, point in enumerate(measurements.points):
+		board_x, board_y = point.boardCm
+		if point.boardCm == (0, 0) or point.boardCm in seen:
+			raise ValueError('Each non-center grid position must appear once.')
+		seen.add(point.boardCm)
+		if board_x * axis_signs[0] < 0 or -board_y * axis_signs[1] < 0:
+			raise ValueError('A grid position is outside the selected quadrant.')
+		if point.pixel is None:
+			continue
+		px, py = normalize_pixel(point.pixel)
+		cm_x, cm_down = np.array([board_x, -board_y])[order] * reflection
+		key = (float(cm_x), float(-cm_down))
+		observation = {'type': 'ref_point', 'x_cm': key[0], 'y_cm': key[1], 'x_rec': px, 'y_rec': py,
+		               'point_index': index}
+		observations[key] = observation
+		rows.append(observation)
+
+	# The closest axis marks estimate aim. The farthest measured axis marks
+	# with an inset neighbor provide the two rotation measurements.
+	for axis, near_role, far_role, inset_role, correction_role in (
+		(0, 'x_small', 'align_h_center', 'align_h_down', 'rotation_error_top_degCCW'),
+		(1, 'y_small', 'align_v_center', 'align_v_left', 'rotation_error_side_degCCW'),
+	):
+		axis_points = sorted((key for key in observations if key[axis] < 0 and key[1 - axis] == 0),
+		                     key=lambda key: -key[axis])
+		if len(axis_points) < 2:
+			raise ValueError('Mark at least two points on each axis, plus an inset neighbor for each far axis mark.')
+		near = axis_points[0]
+		pairs = [(far, key) for far in reversed(axis_points[1:]) for key in observations
+		         if key[axis] == far[axis] and key[1 - axis] < 0]
+		if not pairs:
+			raise ValueError('Mark an inset neighbor beside a far point on each axis.')
+		far = pairs[0][0]
+		inset = max((key for candidate, key in pairs if candidate == far), key=lambda key: key[1 - axis])
+		for key, role in ((near, near_role), (far, far_role), (inset, inset_role)):
+			rows.append({**observations[key], 'type': 'align', 'misc': role})
+		if (observations[near]['x_rec'], observations[near]['y_rec']) == (target_x, target_y):
+			raise ValueError('The target center and nearby axis clicks must be distinct.')
+		if all(observations[far][key] == observations[inset][key] for key in ('x_rec', 'y_rec')):
+			raise ValueError('A far axis click and its inset click must be distinct.')
+		rows.append({'type': 'calculate_and_record', 'misc': correction_role,
+		             'x_cm': far[0], 'y_cm': far[1], 'align_radius_cm': -inset[1 - axis]})
+
+	rows.insert(2, {'type': 'calculate_and_record', 'misc': 'target_pos_xyangs_relcenter', 'x_cm': 0, 'y_cm': 0})
+	rows.append({'type': 'calculate_and_record', 'misc': 'average_rotation_error_degCCW'})
+	rows.extend({'type': name, 'misc': value} for name, value in {
+		'camera_name': measurements.cameraName, 'lens_name': measurements.lensName,
+		'focal_length': measurements.focalLengthMm, 'AWIM_calibration_type': 'Photo of a measured grid.',
+		'pixel_map_type': '3d_degree_poly_fit_abs_from_center', 'quadrant': 'LB',
+		'distance': measurements.distanceCm, 'align_targets_radius': 0,
+	}.items())
+	fitted_offsets = {} if projected_points is not None else None
+	result = _generate_camera_awim_from_rows(
+		calibration_image_path, pd.DataFrame(rows), image_size=image_size, write_diagnostics=False,
+		fitted_offsets=fitted_offsets,
+	)
+	if projected_points is not None:
+		for index, offset in fitted_offsets.items():
+			# Undo the fitter's axis ordering, then the quadrant reflection.
+			canonical_offset = offset[order] * [-1, 1]
+			pixel = (oriented_center + canonical_offset * reflection)[order]
+			projected_points[index] = np.round(pixel, 1).tolist()
+	return result
+
+
+# Legacy XLSX calibration
+
 def generate_camera_AWIM_from_calibration(calibration_image_path, calibration_file_path):
-	calimg_exif_dict = metadata_tools.get_metadata(calibration_image_path)
-	cal_df = pd.read_excel(calibration_file_path)
+	return legacy_generate_camera_AWIM_from_calibration(calibration_image_path, calibration_file_path)
+
+
+def legacy_generate_camera_AWIM_from_calibration(calibration_image_path, calibration_file_path):
+	return _generate_camera_awim_from_rows(calibration_image_path, pd.read_excel(calibration_file_path))
+
+
+def _generate_camera_awim_from_rows(calibration_image_path, cal_df, *, image_size=None, write_diagnostics=True,
+                                   fitted_offsets=None):
+	calimg_exif_dict = metadata_tools.get_metadata(os.fspath(calibration_image_path))
 
 	camera_name = cal_df[cal_df['type'] == 'camera_name']['misc'].iat[0]
 	lens_name = cal_df[cal_df['type'] == 'lens_name']['misc'].iat[0]
 	focal_length = cal_df[cal_df['type'] == 'focal_length']['misc'].iat[0]
 	AWIM_cal_type = cal_df[cal_df['type'] == 'AWIM_calibration_type']['misc'].iat[0]
 	pixel_map_type = cal_df[cal_df['type'] == 'pixel_map_type']['misc'].iat[0]
-	with PIL.Image.open(calibration_image_path) as calibration_image:
-		cam_image_dimensions = np.array(calibration_image.size)
+	if image_size is None:
+		with PIL.Image.open(calibration_image_path) as calibration_image:
+			image_size = calibration_image.size
+	cam_image_dimensions = np.array(image_size)
 	if cam_image_dimensions[0] > cam_image_dimensions[1]:
 		calibration_orientation = 'landscape'
 	elif cam_image_dimensions[1] > cam_image_dimensions[0]:
@@ -125,18 +260,18 @@ def generate_camera_AWIM_from_calibration(calibration_image_path, calibration_fi
 			align1_px = cal_df[cal_df['misc']=='align_v_center'][['x_rec', 'y_rec']].values[0]
 			align2_px = cal_df[cal_df['misc']=='align_v_left'][['x_rec', 'y_rec']].values[0]
 			if not math.isnan(align1_px[0]) and not math.isnan(align1_px[1]) and not math.isnan(align2_px[0]) and not math.isnan(align2_px[1]): # IF NOT BLANK
-				grid_rotation_error_degreesCCW = _grid_rotation_error(row_xycm, align_orientation, align1_px, align2_px, align_targets_radius_cm, target_pos_px)
+				grid_rotation_error_degreesCCW = _grid_rotation_error(row_xycm, align_orientation, align1_px, align2_px, row[1].get('align_radius_cm', align_targets_radius_cm), target_pos_px)
 				cal_df.loc[row[0], 'out1'] = grid_rotation_error_degreesCCW
 		elif row[1]['misc'] == 'rotation_error_top_degCCW':
 			align_orientation = 'horizontal'
 			align1_px = cal_df[cal_df['misc']=='align_h_center'][['x_rec', 'y_rec']].values[0]
 			align2_px = cal_df[cal_df['misc']=='align_h_down'][['x_rec', 'y_rec']].values[0]
 			if not math.isnan(align1_px[0]) and not math.isnan(align1_px[1]) and not math.isnan(align2_px[0]) and not math.isnan(align2_px[1]): # IF NOT BLANK
-				grid_rotation_error_degreesCCW = _grid_rotation_error(row_xycm, align_orientation, align1_px, align2_px, align_targets_radius_cm, target_pos_px)
+				grid_rotation_error_degreesCCW = _grid_rotation_error(row_xycm, align_orientation, align1_px, align2_px, row[1].get('align_radius_cm', align_targets_radius_cm), target_pos_px)
 				cal_df.loc[row[0], 'out1'] = grid_rotation_error_degreesCCW
 		elif row[1]['misc'] == 'average_rotation_error_degCCW':
-			align_v_degCCW = float(cal_df[cal_df['misc']=='rotation_error_side_degCCW'][['out1']].values[0])
-			align_h_degCCW = float(cal_df[cal_df['misc']=='rotation_error_top_degCCW'][['out1']].values[0])
+			align_v_degCCW = float(cal_df.loc[cal_df['misc']=='rotation_error_side_degCCW', 'out1'].iat[0])
+			align_h_degCCW = float(cal_df.loc[cal_df['misc']=='rotation_error_top_degCCW', 'out1'].iat[0])
 			average_rotation_error_degCCW = (align_v_degCCW + align_h_degCCW)/2
 			cal_df.loc[row[0], 'out1'] = average_rotation_error_degCCW
 
@@ -199,7 +334,8 @@ def generate_camera_AWIM_from_calibration(calibration_image_path, calibration_fi
 				cal_df.loc[row[0], 'xang'] = xyangs[0]
 				cal_df.loc[row[0], 'yang'] = xyangs[1]
 
-	cal_df.to_csv(os.path.join('working', 'output_calibration.csv'))
+	if write_diagnostics:
+		cal_df.to_csv(os.path.join('working', 'output_calibration.csv'))
 	ref_df_filter = pd.notnull(cal_df['x_px'])
 	ref_df = pd.DataFrame(cal_df[ref_df_filter][['x_px', 'y_px', 'xang', 'yang']])
 
@@ -219,7 +355,8 @@ def generate_camera_AWIM_from_calibration(calibration_image_path, calibration_fi
 		ref_df['x_px'], ref_df['y_px'] = ref_df['y_px'], ref_df['x_px']
 		ref_df['yang'], ref_df['xang'] = ref_df['xang'], ref_df['yang']
 
-	ref_df.to_csv(os.path.join('working', 'output_refpoints.csv'))
+	if write_diagnostics:
+		ref_df.to_csv(os.path.join('working', 'output_refpoints.csv'))
 
 	# create the px to xyangs models
 	poly_px = PolynomialFeatures(degree=3, include_bias=False)
@@ -229,8 +366,16 @@ def generate_camera_AWIM_from_calibration(calibration_image_path, calibration_fi
 
 	poly_xyangs = PolynomialFeatures(degree=3, include_bias=False)
 	independent_poly_xyangs = pd.DataFrame(data=poly_xyangs.fit_transform(ref_df[['xang', 'yang']]), columns=poly_xyangs.get_feature_names_out(ref_df[['xang', 'yang']].columns))
+	if not write_diagnostics and any(np.linalg.matrix_rank(powers) < powers.shape[1]
+	                                 for powers in (independent_poly_px, independent_poly_xyangs)):
+		raise ValueError('Mark more grid points across multiple rows and columns to fit the camera model.')
 	px_model = LinearRegression(fit_intercept=False)
 	px_model.fit(independent_poly_xyangs, ref_df[['x_px', 'y_px']])
+	if fitted_offsets is not None:
+		for index, offset in zip(ref_df.index, px_model.predict(independent_poly_xyangs)):
+			point_index = cal_df.at[index, 'point_index']
+			if pd.notna(point_index):
+				fitted_offsets[int(point_index)] = offset
 
 	# generate the empty tag and populate it
 	cam_AWIMtag = awimlib.generate_empty_AWIMtag_dictionary()
@@ -287,7 +432,9 @@ def generate_camera_AWIM_from_calibration(calibration_image_path, calibration_fi
 	ypx_coeffs = [float(x) for x in ypx_coeffs]
 	cam_AWIMtag['awim Pixels Model ypx_coeffs'] = ypx_coeffs
 
-	ref_px, cam_grid_pxs = awimlib.get_ref_px_sixths_grid(calibration_image_path, 'center, get from image')
+	ref_px, cam_grid_pxs = awimlib.get_ref_px_sixths_grid(
+		calibration_image_path, 'center, get from image', image_size=image_size,
+	)
 	cam_AWIMtag['awim Ref Pixel'] = ref_px
 	cam_AWIMtag['awim Grid Pixels'] = cam_grid_pxs.tolist()
 	cam_grid_angs = awimlib.pxs_to_xyangs(cam_AWIMtag, cam_grid_pxs)
@@ -321,7 +468,7 @@ def _photo_coordinates(photo, latitude_column, longitude_column):
 	return coordinates
 
 
-def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False):
+def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False, require_matching_frame=False):
 	# AWIMtag_dictionary['Location'] = [40.298648, -83.055772] # Time v3 Technology shop default for now.
 	# tz = 'US/Eastern'
 	metadata_dict = metadata_tools.get_metadata(image_path)
@@ -329,6 +476,12 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 	dev_dict = {}
 	with PIL.Image.open(image_path) as image:
 		image_dimensions = list(image.size)
+
+	if require_matching_frame:
+		width, height = image_dimensions
+		ref_width, ref_height = cam_AWIMtag_dictionary['awim Ref Image Size in Pixels']
+		if abs(width * ref_height - height * ref_width) > max(width, height, ref_width, ref_height):
+			raise ValueError('The image aspect ratio differs from the selected calibration.')
 
 
 	AWIMtag_dictionary['awim Location Coordinates'] = list(
