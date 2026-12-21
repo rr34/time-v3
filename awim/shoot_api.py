@@ -42,9 +42,9 @@ def agent_owner(
     auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     owner: Annotated[str | None, Header(alias="X-AWIM-Owner", max_length=100)] = None,
 ):
-    token = os.getenv("AWIM_CAPTURE_TOKEN")
-    if not token:
-        raise HTTPException(503, "AWIM capture is disabled")
+    token = os.getenv("AWIM_ADMIN_TOKEN", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", token):
+        raise HTTPException(503, "AWIM administration is disabled")
     if not auth or not compare_digest(auth.credentials.encode(), token.encode()):
         raise HTTPException(401, "Invalid service credential", headers={"WWW-Authenticate": "Bearer"})
     if not owner or not owner.strip():

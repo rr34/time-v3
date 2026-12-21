@@ -32,7 +32,7 @@ if (mediaBaseUrl && new URL(mediaBaseUrl).origin !== mediaBaseUrl) {
 
 // Management is server-to-server. Authenticate before reading an upload body.
 app.use("/v1/clock-admin", createClockAdminRouter({
-  token: process.env.CLOCK_ADMIN_TOKEN, mediaBaseUrl,
+  token: process.env.CLOCK_API_ADMIN_TOKEN, mediaBaseUrl,
 }));
 
 // Middleware to parse JSON bodies

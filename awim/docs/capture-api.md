@@ -1,12 +1,11 @@
 # AWIM capture API for Time V3 Agent
 
 Apply migrations through 0005 with the [production runbook](../../README.md#production-updates).
-Restart AWIM and the Node clock API after verification. Configure
-`AWIM_CAPTURE_TOKEN` in AWIM and the same service credential in the Agent
-backend. The Agent backend sends `Authorization: Bearer <token>` and
-`X-AWIM-Owner: <stable authenticated Agent person ID>` on every request.
-Derive the owner from the authenticated session or device on the backend.
-The phone and browser use their normal Agent authentication.
+Restart AWIM and the Node clock API after verification. Use the
+[AWIM and Clock Admin settings](../../api/CLOCK_ADMIN.md#access-for-one-agent-person).
+Agent calls AWIM directly with `AWIM_ADMIN_TOKEN` and sends the authenticated
+`people.person_id` as `X-AWIM-Owner`. The phone and browser use their normal
+Agent authentication.
 
 AWIM owns the database writes. Keep these capture calls on the regular
 Agent web/mobile backend. The Clock MCP is a separate consumer interface.

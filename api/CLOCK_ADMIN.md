@@ -3,35 +3,21 @@
 Time V3 owns clock publication. Agent can call this API after a photo has
 been recorded and finalized through the existing AWIM capture API.
 
-## Access for one Agent account
+## Access for one Agent person
 
-Nate signs in to Agent as usual. Agent authorizes one account for every
-clock management operation. Time V3 authenticates the Agent backend with
-one shared token. The account ID lives in Agent's configuration.
-
-1. Generate a dedicated token with `openssl rand -hex 32`. Set
-   `CLOCK_ADMIN_TOKEN` to the same value in Time V3's `api/.env` and in
-   the Agent backend's environment. Keep it separate from
-   `AWIM_CAPTURE_TOKEN`. The token stays valid until replaced or removed.
-   An empty or invalid value disables these routes in Time V3.
-2. Set `CLOCK_ADMIN_ACCOUNT_ID` in the Agent backend to Nate's numeric
-   account ID. Use the `account.accountId` returned by Agent's
-   `GET /api/account/people` while signed in as Nate.
-3. On every management request, Agent must compare the configured ID with
-   the authenticated browser session's `request.timev3Auth.account.accountId`.
-   Require a valid positive configured ID and an exact match. Return 401
-   for a missing browser session, 403 for a different account, and keep
-   management disabled if configuration is missing or invalid. Use the same
-   check to decide whether to show the management UI. Authorize from the
-   session alone. A selected person, a paired-node credential, or an account
-   ID supplied in the request cannot grant access. Apply Agent's existing
-   origin check to mutations.
-4. After checking the session, call
-   `http://127.0.0.1:5001/v1/clock-admin` from the Agent backend with
-   `Authorization: Bearer <CLOCK_ADMIN_TOKEN>`. Keep the token server-side.
-   Time V3 checks the direct socket's peer address and the token before
-   reading the request body. Agent should call this URL directly, with
-   redirects disabled.
+1. Generate two tokens with `openssl rand -hex 32`, once for each service.
+   Set `AWIM_ADMIN_TOKEN` in Agent and Time V3's `awim/.env`. Set
+   `CLOCK_API_ADMIN_TOKEN` in Agent and Time V3's `api/.env`.
+2. Set `AWIM_ADMIN_PERSON_ID` in the Agent backend to the integer primary key
+   `timev3_identity.people.person_id` for the person who manages AWIM and the
+   clock. The same value is available as `person.personId` from Agent's
+   `GET /api/auth/session`.
+3. Agent checks the authenticated person's ID for both services. Clock
+   publishing and image review require a browser session. A linked device
+   belonging to that person can use AWIM capture.
+4. Agent calls `http://127.0.0.1:5001/v1/clock-admin` over loopback with the
+   clock API token. Keep the token server-side. Time V3 checks the direct
+   socket's peer address and the token before reading the request body.
 
 On Hostwinds, add these locations to each public nginx server block that
 proxies `/api/` to Time V3. Nginx itself connects over loopback, so the peer
