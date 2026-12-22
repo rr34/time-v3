@@ -402,7 +402,7 @@ ON DUPLICATE KEY UPDATE
 
 
 # Duplicate data, but this puts the calculated values in the DB for a table view of how the awim tag values were calculated.
-def update_scratchpad(AWIMtag_dictionary, dev_dict, uploaded_filename, cursor=None, *, calibration_id=None):
+def update_scratchpad(AWIMtag_dictionary, dev_dict, uploaded_filename, cursor=None, *, calibration_id=None, source_metadata=None):
     momentcapture = formatters.format_datetime(AWIMtag_dictionary['awim Capture Moment'], 'to string for mysql')
     basename = dev_dict['Basename']
     photomsl = AWIMtag_dictionary['awim Location MSL']
@@ -412,12 +412,13 @@ def update_scratchpad(AWIMtag_dictionary, dev_dict, uploaded_filename, cursor=No
     awimtag = dev_dict['awimTag']
     dbid = AWIMtag_dictionary['awim DB id']
 
-    qms_tuple = (momentcapture, basename, uploaded_filename, photomsl,
+    qms_tuple = (source_metadata, momentcapture, basename, uploaded_filename, photomsl,
                  one_side_actual_az, snapped_az, azart[0], azart[1], awimtag, calibration_id, dbid)
 
     statement = """
 UPDATE photos_awim
 SET
+    SourceImageMetadata = COALESCE(?, SourceImageMetadata),
     MomentCapture = ?,
     Basename = ?,
     UploadedFilename = ?,

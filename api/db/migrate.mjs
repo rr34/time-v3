@@ -453,6 +453,12 @@ async function verifyPhotos(connection, version) {
       }
     }
   }
+  if (version >= 10) {
+    const metadata = columns.get("SourceImageMetadata");
+    if (metadata?.type !== "longtext" || metadata.nullable !== "YES") {
+      throw new Error("Expected a nullable LONGTEXT photos_awim.SourceImageMetadata.");
+    }
+  }
   if (version >= 4) {
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
     await verifyCameraReferences(connection, false);

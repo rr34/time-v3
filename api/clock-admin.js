@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import express from "express";
 import {
-  createAdminGroup, createAdminLocation, getAdminPhoto, getClockPublishTarget, linkClockPublication,
+  addAdminPhotosToGroup, createAdminGroup, createAdminLocation, getAdminPhoto, getClockPublishTarget, linkClockPublication,
   listAdminGroups, listAdminLocations, listAdminPhotos, updateAdminPhoto,
 } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
@@ -34,8 +34,8 @@ function validId(value) {
   return Number.isInteger(value) && value >= 1 && value <= maximumId;
 }
 
-function groupIds(value) {
-  return Array.isArray(value) && value.length <= 100 && value.every(validId) && new Set(value).size === value.length
+function distinctIds(value, limit = 100) {
+  return Array.isArray(value) && value.length <= limit && value.every(validId) && new Set(value).size === value.length
     ? value : null;
 }
 
@@ -108,6 +108,15 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
     res.json(await createAdminGroup({ type, name, slug }));
   }));
 
+  router.post("/groups/:groupId/photos", parseJson, route(async (req, res) => {
+    const groupId = integer(req.params.groupId, 1, maximumId);
+    const photoIds = distinctIds(req.body?.photoIds, 1000);
+    if (groupId === null || !photoIds?.length) {
+      return res.status(400).json({ error: "Choose a clock or tag and 1–1,000 distinct photos." });
+    }
+    res.json(await addAdminPhotosToGroup(groupId, photoIds));
+  }));
+
   router.post("/locations", parseJson, route(async (req, res) => {
     const { name: inputName, latitude, longitude } = req.body ?? {};
     const name = trimmedName(inputName, 255);
@@ -140,8 +149,8 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
   router.patch("/photos/:photoId", parseJson, route(async (req, res) => {
     const photoId = integer(req.params.photoId, 1, maximumId);
     const { locationId, addGroupIds: adds = [], removeGroupIds: removes = [] } = req.body ?? {};
-    const addGroupIds = groupIds(adds);
-    const removeGroupIds = groupIds(removes);
+    const addGroupIds = distinctIds(adds);
+    const removeGroupIds = distinctIds(removes);
     if (photoId === null || (locationId != null && !validId(locationId)) || !addGroupIds || !removeGroupIds
       || addGroupIds.some((id) => removeGroupIds.includes(id))) {
       return res.status(400).json({ error: "Provide a valid photo, town square, and distinct membership changes." });

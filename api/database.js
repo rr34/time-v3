@@ -240,6 +240,37 @@ function distanceToCenter(photo, center) {
   return 2 * 6371008.8 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, haversine))));
 }
 
+async function insertPhotoMemberships(connection, pairs) {
+  if (!pairs.length) return;
+  await connection.query(`
+    INSERT INTO photos_groups_join (GroupID, PhotoID) VALUES ?
+    ON DUPLICATE KEY UPDATE PhotoID = VALUES(PhotoID)
+  `, [pairs]);
+}
+
+export function addAdminPhotosToGroup(groupId, photoIds) {
+  return catalogTransaction(async (connection) => {
+    const [[group]] = await connection.execute(`
+      SELECT ${groupFields} FROM photos_groups
+      WHERE group_id = ? AND OwnerKey IS NULL AND GroupType IN ('clock', 'tag') FOR UPDATE
+    `, [groupId]);
+    if (!group) throw catalogError("Clock or tag not found.", 404);
+
+    const [photos] = await connection.query(`
+      SELECT photo_id AS photoId FROM photos_awim WHERE photo_id IN (?) ORDER BY photo_id FOR UPDATE
+    `, [photoIds]);
+    if (photos.length !== photoIds.length) throw catalogError("One or more selected photos could not be found.", 404);
+
+    const [members] = await connection.query(`
+      SELECT PhotoID AS photoId FROM photos_groups_join WHERE GroupID = ? AND PhotoID IN (?)
+    `, [groupId, photoIds]);
+    const alreadyMembers = new Set(members.map(({ photoId }) => photoId));
+    const additions = photos.filter(({ photoId }) => !alreadyMembers.has(photoId));
+    await insertPhotoMemberships(connection, additions.map(({ photoId }) => [groupId, photoId]));
+    return { group, photoIds, addedCount: additions.length };
+  });
+}
+
 export function updateAdminPhoto(photoId, { locationId, addGroupIds, removeGroupIds }) {
   return catalogTransaction(async (connection) => {
     const groupIds = [...addGroupIds, ...removeGroupIds].sort((a, b) => a - b);
@@ -265,10 +296,7 @@ export function updateAdminPhoto(photoId, { locationId, addGroupIds, removeGroup
       await connection.execute("UPDATE photos_awim SET LocationID = ?, DistanceFromCenter = ? WHERE photo_id = ?",
         [locationId, distanceToCenter(photo, center), photoId]);
     }
-    if (addGroupIds.length) await connection.query(`
-      INSERT INTO photos_groups_join (GroupID, PhotoID) VALUES ?
-      ON DUPLICATE KEY UPDATE PhotoID = VALUES(PhotoID)
-    `, [addGroupIds.map((groupId) => [groupId, photoId])]);
+    await insertPhotoMemberships(connection, addGroupIds.map((groupId) => [groupId, photoId]));
     if (removeGroupIds.length) await connection.query(`
       DELETE FROM photos_groups_join WHERE PhotoID = ? AND GroupID IN (?)
     `, [photoId, removeGroupIds]);

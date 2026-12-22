@@ -113,8 +113,10 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    and the candidate records. Route ambiguous and unmatched results to review.
 2. When the user confirms an image, PUT `{"fileId":684,"filename":"_NL16381-HDR.png"}`
    to `/v1/shoots/{slug}/photos/{photoId}/image`. This saves `selectedImage` on
-   the photo independently of the filename suggestion and calibration. The
-   same route can replace the selection before finalization. Use DELETE on
+   the photo independently of the filename suggestion and calibration.
+   Agent sends the original file to `PUT /v1/shoots/{slug}/photos/{photoId}/image-file`
+   as multipart `image` and `file_id`. AWIM saves the selection and the flat
+   `photos_awim.SourceImageMetadata` archive together. Use DELETE on
    that route to remove the selection while keeping the file in Agent.
 3. Save a camera calibration for the batch and POST multipart form data to
    `/v1/shoots/{slug}/photos/{photoId}/finalize`. Send the stored file as
@@ -123,8 +125,10 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    after manual review if AWIM cannot match that photo uniquely. If the image lacks a usable camera timestamp,
    send the reviewed camera capture time as `camera_capture_utc`. Local camera
    timestamps without an embedded offset use the saved `TZOffset` before AWIM
-   subtracts `CamTimeError`. The phone
-   timestamp stays separate and does not drive matching or calculations.
+   subtracts `CamTimeError`. The phone timestamp stays separate. Tagging
+   searches EXIF, XMP, IPTC, and PNG text for fields identified as original
+   capture or photo creation time. It also recognizes EXIF GPS date and time.
+   File modification and export timestamps are retained as metadata.
 4. AWIM loads the batch's saved calibration from the database and checks
    that the finished image matches its frame. Clients may send the batch's
    `calibration_id` to guard against concurrent changes. AWIM saves the photo's
@@ -143,6 +147,15 @@ and azimuth/artifae calculations as finalization. It returns `center` as
 `[azimuth, artifae]` and a 7×7 `grid` of `{x, y, azArt}` samples. Image
 positions are fractions measured from the top left. This operation does not
 write a tag or require the capture timestamp.
+
+Migration `0010` adds the private flat metadata archive. Namespaced keys
+identify parsed fields, and numbered keys retain duplicate PNG chunks and
+JPEG segments. Binary payloads are base64 text and original XMP packets are
+also saved. The archive stays private in MariaDB. An image attachment saves
+the archive even if the file has no usable capture time. Finalization can
+refresh the archive for an existing selection and keeps it if tag generation
+needs a reviewed time. The archive limit is 8 MiB, with an explicit error
+for larger metadata.
 
 If capture returns HTTP 503, check the server token configuration.
 

@@ -588,10 +588,12 @@ def preview_photo_angles(image_path, calibration, photo):
 	}
 
 
-def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False, require_matching_frame=False):
+def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False, require_matching_frame=False, source_metadata=None):
 	# AWIMtag_dictionary['Location'] = [40.298648, -83.055772] # Time v3 Technology shop default for now.
 	# tz = 'US/Eastern'
-	metadata_dict = metadata_tools.get_metadata(image_path)
+	if source_metadata is None:
+		source_metadata = metadata_tools.read_source_metadata(image_path)
+	metadata_dict = metadata_tools.get_metadata(image_path, source=source_metadata)
 	AWIMtag_dictionary = awimlib.generate_empty_AWIMtag_dictionary()
 	dev_dict = {}
 	image_dimensions = _photo_image_dimensions(image_path, cam_AWIMtag_dictionary, require_matching_frame)
@@ -613,7 +615,7 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 
 	if capture_moment is None:
 		datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(
-			metadata_dict, tz_offset_hours=photoshoot_dictionary.get('TZOffset'),
+			metadata_dict, tz_offset_hours=photoshoot_dictionary.get('TZOffset'), source=source_metadata,
 		)
 		if not datetime_str:
 			raise ValueError('The image has no capture timestamp. Supply the reviewed camera capture time.')

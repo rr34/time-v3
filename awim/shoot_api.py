@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from core import camera, formatters
+from core import camera, formatters, metadata_tools
 from core.geography import haversine_m
 from db import DBshoots, DBsqlstatements
 
@@ -222,6 +222,10 @@ class Measurements(ClockSettings):
     Orientation: Literal["landscape", "portrait", "square"] | None = None
 
 
+def batch_photos(cursor, group_id):
+    return DBshoots.photos(cursor, group_id, Measurements.model_fields)
+
+
 class Capture(CaptureModel):
     requestId: UUID
     locationId: Annotated[int, Field(gt=0)] | None = None
@@ -304,11 +308,11 @@ def put_shoot(slug: Slug, payload: Shoot, owner: Owner):
                     payload.frameDigits, payload.filenameSuffix, payload.defaultBracketSize,
                     {"CamTimeError": payload.CamTimeError, "TZOffset": payload.TZOffset},
                 )
-            return checked_shoot_response(shoot, payload, DBshoots.photos(cursor, shoot["GroupID"]))
+            return checked_shoot_response(shoot, payload, batch_photos(cursor, shoot["GroupID"]))
     except mariadb.IntegrityError:
         with DBshoots.transaction() as cursor:
             shoot = require_shoot(cursor, owner, slug)
-            return checked_shoot_response(shoot, payload, DBshoots.photos(cursor, shoot["GroupID"]))
+            return checked_shoot_response(shoot, payload, batch_photos(cursor, shoot["GroupID"]))
 
 
 def checked_shoot_response(shoot, payload, rows):
@@ -328,7 +332,7 @@ def list_shoots(owner: Owner):
 def get_shoot(slug: Slug, owner: Owner):
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug)
-        return shoot_response(shoot, DBshoots.photos(cursor, shoot["GroupID"]))
+        return shoot_response(shoot, batch_photos(cursor, shoot["GroupID"]))
 
 
 @locations_router.get("")
@@ -397,7 +401,7 @@ def patch_shoot(slug: Slug, payload: ShootPatch, owner: Owner):
                 DBshoots.update_measurements(cursor, photo["photo_id"], updates)
                 if change_location:
                     assign_photo_location(cursor, photo, center)
-        return shoot_response(updated_shoot, DBshoots.photos(cursor, group_id))
+        return shoot_response(updated_shoot, batch_photos(cursor, group_id))
 
 
 @router.post("/{slug}/photos")
@@ -406,7 +410,7 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
         with DBshoots.transaction() as cursor:
             shoot = require_shoot(cursor, owner, slug, lock=True)
             group_id = shoot["GroupID"]
-            rows = DBshoots.photos(cursor, group_id)
+            rows = batch_photos(cursor, group_id)
             request_id = str(payload.requestId)
             recorded_at = payload.recordedAtUtc.astimezone(timezone.utc).replace(tzinfo=None)
             recorded_at = recorded_at.replace(microsecond=recorded_at.microsecond // 1000 * 1000)
@@ -513,7 +517,7 @@ def match_candidates(shoot, rows, filename):
 def match_upload(slug: Slug, payload: Match, owner: Owner):
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug)
-        candidates = match_candidates(shoot, DBshoots.photos(cursor, shoot["GroupID"]), payload.filename)
+        candidates = match_candidates(shoot, batch_photos(cursor, shoot["GroupID"]), payload.filename)
     status = "matched" if len(candidates) == 1 else "ambiguous" if candidates else "unmatched"
     return {"status": status, "candidates": candidates}
 
@@ -540,7 +544,7 @@ def clear_photo_image(slug: Slug, photo_id: int, owner: Owner):
     return save_photo_selection(slug, photo_id, owner, None)
 
 
-def save_photo_selection(slug, photo_id, owner, payload):
+def save_photo_selection(slug, photo_id, owner, payload, *, metadata=None):
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug, lock=True)
         group_id = shoot["GroupID"]
@@ -552,8 +556,12 @@ def save_photo_selection(slug, photo_id, owner, payload):
         if payload is None:
             DBshoots.clear_selected_image(cursor, photo_id)
         else:
-            require_available_image(DBshoots.photos(cursor, group_id), photo_id, payload.filename, payload.fileId)
-            DBshoots.set_selected_image(cursor, photo_id, payload.model_dump())
+            require_available_image(batch_photos(cursor, group_id), photo_id, payload.filename, payload.fileId)
+            selection = payload.model_dump()
+            previous = json.loads(photo["CameraReference"]).get("selectedImage")
+            DBshoots.set_selected_image(cursor, photo_id, selection)
+            if metadata is not None or (photo.get("SourceImageMetadata") is not None and previous != selection):
+                DBshoots.save_source_image_metadata(cursor, photo_id, metadata)
         return photo_response(DBshoots.photo_for_tagging(cursor, group_id, photo_id))
 
 
@@ -571,6 +579,22 @@ def local_capture_image(image):
                     raise HTTPException(413, "Image exceeds 100 MiB")
                 output.write(chunk)
         yield path
+
+
+@router.put("/{slug}/photos/{photo_id}/image-file")
+def select_photo_image_file(
+    slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
+    file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+):
+    filename = image.filename or ""
+    image_stem(filename)
+    with local_capture_image(image) as path:
+        try:
+            source = metadata_tools.read_source_metadata(path)
+            archive = metadata_tools.archive_source_metadata(source, filename, file_id)
+        except (ValueError, TypeError, OSError) as error:
+            raise HTTPException(422, f"Unable to read image metadata: {error}") from None
+    return save_photo_selection(slug, photo_id, owner, SelectedImage(filename=filename, fileId=file_id), metadata=archive)
 
 
 def require_batch_calibration(cursor, shoot, owner, calibration_id):
@@ -623,6 +647,7 @@ def finalize_photo(
 ):
     filename = image.filename or ""
     stem = image_stem(filename)
+    failure = None
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug, lock=True)
         group_id = shoot["GroupID"]
@@ -640,21 +665,28 @@ def finalize_photo(
                 }
             raise HTTPException(409, "Photo already finalized using another image")
         batch_calibration_id, saved = require_batch_calibration(cursor, shoot, owner, calibration_id)
-        rows = DBshoots.photos(cursor, group_id)
+        rows = batch_photos(cursor, group_id)
         require_available_image(rows, photo_id, filename, file_id)
         if not selection and not confirm_match:
             candidates = match_candidates(shoot, rows, filename)
             if [candidate["photoId"] for candidate in candidates] != [photo_id]:
                 raise HTTPException(409, "Review the match and explicitly confirm the photo")
         with local_capture_image(image) as path:
-            if not photo["SiteName"]:
-                raise HTTPException(422, "SiteName is needed to generate the basename")
+            try:
+                source = metadata_tools.read_source_metadata(path)
+                archive = metadata_tools.archive_source_metadata(source, filename, file_id)
+            except (ValueError, TypeError, OSError) as error:
+                raise HTTPException(422, f"Unable to read image metadata: {error}") from None
+            if photo.get("SourceImageMetadata") != archive:
+                DBshoots.save_source_image_metadata(cursor, photo_id, archive)
             reviewed_time = camera_capture_utc.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
                 "+00:00", "Z") if camera_capture_utc else None
             try:
+                if not photo["SiteName"]:
+                    raise ValueError("SiteName is needed to generate the basename")
                 tag, derived = camera.generate_tag_from_exif_plus_misc(
                     str(path), json.loads(saved["awimTag"]), photo, reviewed_time, require_capture_utc=True,
-                    require_matching_frame=True,
+                    require_matching_frame=True, source_metadata=source,
                 )
                 capture = formatters.format_datetime(tag["awim Capture Moment"], "to string for filename")
                 basename = photo["SiteName"].replace(" ", "") + "-" + capture + "-" + stem.replace(" ", "").replace("_", "")
@@ -662,7 +694,11 @@ def finalize_photo(
                     raise ValueError("Generated basename is invalid or exceeds 100 characters")
                 derived.update(Basename=basename, awimTag=json.dumps(tag, allow_nan=False))
             except (ValueError, TypeError, KeyError, OSError) as error:
-                raise HTTPException(422, f"Unable to tag photo: {error}") from None
-        DBsqlstatements.update_scratchpad(tag, derived, filename, cursor=cursor, calibration_id=batch_calibration_id)
-        return {"photoId": photo_id, "basename": basename, "uploadedFilename": filename,
-                "awimTag": tag, "calibrationId": batch_calibration_id}
+                failure = HTTPException(422, f"Unable to tag photo: {error}")
+        if failure is None:
+            DBsqlstatements.update_scratchpad(tag, derived, filename, cursor=cursor, calibration_id=batch_calibration_id)
+            return {"photoId": photo_id, "basename": basename, "uploadedFilename": filename,
+                    "awimTag": tag, "calibrationId": batch_calibration_id}
+    # Keep the archive when a valid image still needs a reviewed capture time
+    # or another tagging input. Other failures roll the transaction back.
+    raise failure

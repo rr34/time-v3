@@ -53,9 +53,13 @@ AND JSON_CONTAINS_PATH(p.CameraReference, 'one', '$.filenameFormat') = 0
 """, (json.dumps(filename_format, ensure_ascii=False), group_id))
 
 
-def photos(cursor, group_id):
-    cursor.execute("""
-SELECT p.*
+def photos(cursor, group_id, measurement_fields):
+    # Keep the source image archive out of batch reads. Measurement names
+    # come from the server-owned Measurements model.
+    measurements = ", ".join(f"p.`{field}`" for field in measurement_fields)
+    cursor.execute(f"""
+SELECT p.photo_id, p.CaptureRequestID, p.MomentPhoneRecorded, p.CameraReference, p.Basename,
+       p.UploadedFilename, p.CameraCalibrationID, p.LocationID, p.DistanceFromCenter, {measurements}
 FROM photos_groups_join pg
 JOIN photos_awim p ON p.photo_id = pg.PhotoID
 WHERE pg.GroupID = ? AND p.CaptureRequestID IS NOT NULL ORDER BY p.photo_id
@@ -139,6 +143,11 @@ WHERE photo_id = ?
 def clear_selected_image(cursor, photo_id):
     cursor.execute("""
 UPDATE photos_awim
-SET CameraReference = JSON_COMPACT(JSON_REMOVE(CameraReference, '$.selectedImage'))
+SET CameraReference = JSON_COMPACT(JSON_REMOVE(CameraReference, '$.selectedImage')),
+    SourceImageMetadata = NULL
 WHERE photo_id = ?
 """, (photo_id,))
+
+
+def save_source_image_metadata(cursor, photo_id, metadata):
+    cursor.execute("UPDATE photos_awim SET SourceImageMetadata = ? WHERE photo_id = ?", (metadata, photo_id))

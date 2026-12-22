@@ -107,8 +107,11 @@ def generate_image_tags(group_id: AnyStr) -> None:
 
     for photo, image_path in planned:
         camera_basename, extension = os.path.splitext(os.path.basename(image_path))
+        source = metadata_tools.read_source_metadata(image_path)
+        archive = metadata_tools.archive_source_metadata(source, os.path.basename(image_path))
         awim_tag, dev_dict = camera.generate_tag_from_exif_plus_misc(
             image_path, camera_tag, photo, require_matching_frame=calibration_id is not None,
+            source_metadata=source,
         )
         moment_capture = formatters.format_datetime(awim_tag['awim Capture Moment'], 'to string for filename')
         photo_basename = photo['Basename'] or (
@@ -125,7 +128,9 @@ def generate_image_tags(group_id: AnyStr) -> None:
 
         dev_dict['Basename'] = photo_basename
         dev_dict['awimTag'] = json.dumps(awim_tag, indent=4, sort_keys=True)
-        DBsqlstatements.update_scratchpad(awim_tag, dev_dict, os.path.basename(image_path), calibration_id=calibration_id)
+        DBsqlstatements.update_scratchpad(
+            awim_tag, dev_dict, os.path.basename(image_path), calibration_id=calibration_id, source_metadata=archive,
+        )
 
 
 def lightroom_timelapse_XMP_process():

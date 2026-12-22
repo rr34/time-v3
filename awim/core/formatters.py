@@ -153,12 +153,13 @@ def round_to_string(numbers, type):
     return numbers_to_strings(round_numbers(numbers, type), type)
 
 
-def flatten_dict(dictionary, parent_key='', separator='_'):
+def flatten_dict(dictionary, parent_key='', separator='_', *, index_lists=False):
     items = []
-    for key, value in dictionary.items():
-        new_key = parent_key + separator + key if parent_key else key
-        if isinstance(value, MutableMapping):
-            items.extend(flatten_dict(value, new_key, separator=separator).items())
+    values = dictionary.items() if isinstance(dictionary, MutableMapping) else enumerate(dictionary)
+    for key, value in values:
+        new_key = parent_key + separator + str(key) if parent_key else str(key)
+        if isinstance(value, MutableMapping) or (index_lists and isinstance(value, list)):
+            items.extend(flatten_dict(value, new_key, separator=separator, index_lists=index_lists).items())
         else:
             items.append((new_key, value))
     return dict(items)

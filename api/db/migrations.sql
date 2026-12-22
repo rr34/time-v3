@@ -2,6 +2,14 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0010: photo-source-image-metadata
+-- Back up awim and pause photo writers while this ALTER takes a metadata lock.
+-- Replay is safe. Existing photos remain NULL until their source image is read.
+ALTER TABLE photos_awim
+  ADD COLUMN IF NOT EXISTS SourceImageMetadata LONGTEXT CHARACTER SET utf8mb4 NULL
+    COMMENT 'Private JSON archive of embedded metadata from the selected source image, independent of awimTag.';
+-- end migration 0010
+
 -- migration 0009: batch-camera-calibration
 -- Take a backup and pause photo and group writers while these ALTERs take metadata locks.
 -- Both statements can be replayed. Existing batches and photos start with NULL calibration links.

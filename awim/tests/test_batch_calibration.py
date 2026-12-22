@@ -8,11 +8,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException, UploadFile
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from shoot_api import (
     DBshoots, DBsqlstatements, SelectedImage, ShootPatch, clear_photo_image, finalize_photo,
-    match_candidates, patch_shoot, preview_photo_angles, select_photo_image,
+    match_candidates, patch_shoot, preview_photo_angles, select_photo_image, select_photo_image_file,
 )
 
 
@@ -28,6 +28,7 @@ class BatchCalibrationTest(unittest.TestCase):
             'photo_id': 9, 'CaptureRequestID': 'request', 'Basename': None, 'CameraCalibrationID': None,
             'CameraReference': json.dumps({'firstFrameId': '0005', 'lastFrameId': '0005'}),
             'UploadedFilename': None, 'MomentPhoneRecorded': datetime(2025, 6, 1, 2),
+            'CamTimeError': 0, 'TZOffset': None,
             'LocationID': None, 'DistanceFromCenter': None,
             'SiteName': 'Town', 'Latitude': 40, 'Longitude': -83, 'PhotoMSL': 200, 'PhotoAGL': 5,
             'TerrainElevation': 195, 'PhotoAGLDescription': None, 'AzSource': 'direct from user',
@@ -43,6 +44,7 @@ class BatchCalibrationTest(unittest.TestCase):
         self.patches.enter_context(patch.object(DBshoots, 'photos', return_value=[]))
         self.patches.enter_context(patch.object(DBshoots, 'photo_for_tagging', return_value=self.photo))
         self.lookup = self.patches.enter_context(patch.object(DBsqlstatements, 'get_camera_calibration', side_effect=self.load))
+        self.archive = self.patches.enter_context(patch.object(DBshoots, 'save_source_image_metadata'))
 
     def load(self, cursor, owner_id, calibration_id):
         return {'awimTag': json.dumps(self.calibration)} if (owner_id, calibration_id) == (42, 21) else None
@@ -106,6 +108,40 @@ class BatchCalibrationTest(unittest.TestCase):
         self.photo['Basename'] = tagged['basename']
         with self.assertRaisesRegex(HTTPException, 'already been finalized'):
             clear_photo_image('night-sky', 9, '42')
+
+    def test_attachment_persists_flat_metadata_before_finalization(self):
+        image = self.image(300, 200)
+        with patch.object(DBshoots, 'set_selected_image'):
+            select_photo_image_file('night-sky', 9, '42', image, 684)
+        _, photo_id, archived = self.archive.call_args.args
+        self.assertEqual(photo_id, 9)
+        archive = json.loads(archived)
+        self.assertEqual(archive['fileId'], 684)
+        self.assertEqual(archive['filename'], '0001.jpg')
+        self.assertIn('jpegSegments.0.marker', archive)
+        self.assertIsNone(self.shoot['CameraCalibrationID'])
+        self.cursor.execute.assert_not_called()
+
+    def test_missing_time_keeps_the_extracted_archive(self):
+        self.shoot['CameraCalibrationID'] = 21
+        with self.assertRaisesRegex(HTTPException, 'no capture timestamp'):
+            finalize_photo('night-sky', 9, '42', self.image(300, 200), confirm_match=True)
+        _, _, archived = self.archive.call_args.args
+        self.assertIn('jpegSegments.0.marker', json.loads(archived))
+        self.cursor.execute.assert_not_called()
+
+    def test_finalization_uses_embedded_png_time_for_momentcapture(self):
+        self.shoot['CameraCalibrationID'] = 21
+        info = PngImagePlugin.PngInfo()
+        info.add_itxt('Original capture time', '2026-12-18T18:30:00-05:00')
+        contents = BytesIO()
+        Image.new('RGB', (300, 200)).save(contents, format='PNG', pnginfo=info)
+        contents.seek(0)
+        with patch('shoot_api.camera.astropytools.AzArts_to_RADecs', side_effect=lambda location, moment, grid: grid):
+            result = finalize_photo('night-sky', 9, '42', UploadFile(contents, filename='hdr.png'), confirm_match=True)
+        self.assertEqual(result['awimTag']['awim Capture Moment'], '2026-12-18T23:30:00Z')
+        self.assertEqual(self.cursor.execute.call_args.args[1][1], '2026-12-18 23:30:00')
+        self.assertIn('2026-12-18T18:30:00-05:00', json.loads(self.archive.call_args.args[2]).values())
 
     def test_finalization_uses_batch_calibration_and_records_it_with_the_tag(self):
         reviewed_time = datetime(2025, 6, 1, 2, tzinfo=timezone.utc)

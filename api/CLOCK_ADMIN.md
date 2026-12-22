@@ -47,6 +47,7 @@ The Time V3 API process needs `CLOCK_MEDIA_BASE_URL` and the clock bucket's
 | `GET /photos` | All photos and their memberships. Optional `groupId` filter |
 | `GET /photos/{photoId}` | The photo summary and its current `groups` |
 | `POST /groups` | Create a clock or tag with `{type, name, slug?}`. A clock slug can be derived from its name. |
+| `POST /groups/{groupId}/photos` | Add `{photoIds}` to an existing clock or tag. Returns `{group, photoIds, addedCount}`. |
 | `POST /locations` | Create a town square with `{name, latitude, longitude}` |
 | `PATCH /photos/{photoId}` | Set `locationId` or change memberships with `addGroupIds` and `removeGroupIds`. Returns the updated photo. |
 
@@ -63,6 +64,11 @@ Each membership array accepts up to 100 distinct group IDs. The update applies
 all requested changes together and leaves other memberships in place. Clock,
 tag, and glockenspiel memberships are shared with the existing clock display
 queries.
+
+The batch add accepts 1–1,000 distinct photo IDs and validates all photos
+and the target together before adding memberships. Photos already in the
+clock or tag count as successful selections and are excluded from
+`addedCount`.
 
 ## Clock image transfer for existing callers
 
