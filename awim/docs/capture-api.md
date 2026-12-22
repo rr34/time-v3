@@ -53,6 +53,11 @@ The same PATCH accepts any changed `name`, `filenamePrefix`, `frameDigits`,
 as GET. The slug stays fixed. Previously recorded photos keep their original
 filename format for matching, and new photos use the updated format.
 
+Use `PATCH /v1/shoots/{slug}` with `{"calibrationId": 42}` to select one of the
+person's saved camera calibrations for the batch. Use `null` to clear the
+selection. The batch returns its current calibration ID, and finalized photos
+return the ID that generated their own AWIM tags.
+
 `CamTimeError` is in seconds and is positive when the camera runs ahead.
 `TZOffset` is signed hours east of UTC. New photos inherit the saved shoot
 clock defaults for fields omitted from `measurements`. Supply a value or
@@ -101,7 +106,8 @@ the measurement fields directly and edits an unfinished record. The public `/ope
 
 ## Upload and review
 
-1. Keep the finished HDR image in the Agent's upload storage and retain its
+1. Save a camera calibration for the batch. Keep the finished HDR image in the
+   Agent's upload storage and retain its
    original filename. POST `{"filename":"_NL16381-HDR.png"}` to
    `/v1/shoots/{slug}/match`. AWIM parses the batch format and checks the
    frame range. Responses include `matched`, `ambiguous`, or `unmatched`
@@ -114,25 +120,29 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    timestamps without an embedded offset use the saved `TZOffset` before AWIM
    subtracts `CamTimeError`. The phone
    timestamp stays separate and does not drive matching or calculations.
-3. Optionally send `calibration_id` from the person's saved camera calibrations.
-   Otherwise AWIM loads the bundled [Sony a7 III / Sony 20 mm calibration](../calibrations/sony-a7-iii-20mm.json).
-   AWIM runs the tagger and returns `photoId`, `basename`, and
-   `awimTag` plus `uploadedFilename`. AWIM saves the full original filename
+3. AWIM loads the batch's saved calibration from the database and checks
+   that the finished image matches its frame. Clients may send the batch's
+   `calibration_id` to guard against concurrent changes. AWIM saves the photo's
+   tag and calibration ID together and returns `photoId`, `basename`,
+   `awimTag`, `calibrationId`, and `uploadedFilename`. It saves the full original filename
    in `UploadedFilename`, even when a manually confirmed upload has a different
    stem from the planned candidates.
    Finalization accepts PNG and JPEG up to 100 MiB and uses the image as
    supplied. It does not publish to a public clock or keep a copy of the image.
 
 If capture returns HTTP 503, check the server token configuration.
-If only finalization returns 503, check that the bundled calibration file is
-present in the deployed checkout and readable by the AWIM service.
 
 ## Camera calibration
 
 Apply migration 0008 before saving or listing calibrations. Agent keeps the JPG
-in its private Files catalog and sends the same file to AWIM for fitting.
+in its private Files catalog and sends the same file to AWIM over loopback for
+fitting. Calibration JPGs can be up to 100 MiB.
+Migration 0009 adds batch calibration selection and the photo's calibration
+reference. Existing photo tags remain usable for clock publication.
 
 - `GET /v1/calibrations` lists the authenticated person's saved calibrations.
+- `GET /v1/calibrations/{calibration_id}` returns the saved measurement JSON,
+  AWIM tag, original filename, and private Agent file ID for review.
 - `POST /v1/calibrations/fit` accepts multipart `image` (JPG), `file_id`
   (the Agent file ID), and `measurements` (the JSON downloaded from the editor).
 - `PUT /v1/calibrations/{save_request_id}` accepts the same form and saves the

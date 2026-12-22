@@ -59,6 +59,8 @@ def add_camfilenames_todb() -> None:
 
 def generate_image_tags(group_id: AnyStr) -> None:
     photos = DBsqlstatements.get_batch_photos(group_id)
+    saved_calibration = DBsqlstatements.get_batch_calibration(group_id)
+    calibration_id = saved_calibration['calibration_id'] if saved_calibration else None
     workingpath = os.path.join(os.getcwd(), 'working')
     image_paths = {}
     calibration_paths = []
@@ -70,10 +72,13 @@ def generate_image_tags(group_id: AnyStr) -> None:
         elif extension.lower() in ('.jpg', '.png', '.jpeg') and os.path.isfile(path):
             image_paths.setdefault(stem, []).append(path)
 
-    if len(calibration_paths) != 1:
-        raise ValueError('Expected one camera AWIM calibration JSON file in working/.')
-    with open(calibration_paths[0]) as calibration_file:
-        camera_tag = json.load(calibration_file)
+    if saved_calibration:
+        camera_tag = json.loads(saved_calibration['awimTag'])
+    else:
+        if len(calibration_paths) != 1:
+            raise ValueError('Select a saved calibration for the batch or supply one camera AWIM calibration JSON file in working/.')
+        with open(calibration_paths[0]) as calibration_file:
+            camera_tag = json.load(calibration_file)
 
     planned = []
     claimed = set()
@@ -102,7 +107,9 @@ def generate_image_tags(group_id: AnyStr) -> None:
 
     for photo, image_path in planned:
         camera_basename, extension = os.path.splitext(os.path.basename(image_path))
-        awim_tag, dev_dict = camera.generate_tag_from_exif_plus_misc(image_path, camera_tag, photo)
+        awim_tag, dev_dict = camera.generate_tag_from_exif_plus_misc(
+            image_path, camera_tag, photo, require_matching_frame=calibration_id is not None,
+        )
         moment_capture = formatters.format_datetime(awim_tag['awim Capture Moment'], 'to string for filename')
         photo_basename = photo['Basename'] or (
             photo['SiteName'].replace(' ', '') + '-' + moment_capture + '-' +
@@ -118,7 +125,7 @@ def generate_image_tags(group_id: AnyStr) -> None:
 
         dev_dict['Basename'] = photo_basename
         dev_dict['awimTag'] = json.dumps(awim_tag, indent=4, sort_keys=True)
-        DBsqlstatements.update_scratchpad(awim_tag, dev_dict, os.path.basename(image_path))
+        DBsqlstatements.update_scratchpad(awim_tag, dev_dict, os.path.basename(image_path), calibration_id=calibration_id)
 
 
 def lightroom_timelapse_XMP_process():

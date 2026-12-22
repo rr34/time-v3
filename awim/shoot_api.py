@@ -24,7 +24,7 @@ router = APIRouter(prefix="/v1/shoots", tags=["AWIM capture"])
 locations_router = APIRouter(prefix="/v1/locations", tags=["AWIM capture"])
 calibrations_router = APIRouter(prefix="/v1/calibrations", tags=["AWIM calibration"])
 bearer = HTTPBearer(auto_error=False)
-DEFAULT_CALIBRATION_PATH = Path(__file__).resolve().parent / "calibrations" / "sony-a7-iii-20mm.json"
+CalibrationId = Annotated[int, Field(gt=0, le=9007199254740991)]
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
 Frame = Annotated[str, Field(pattern=r"^[0-9]{1,12}$")]
 ShortText = Annotated[str, Field(max_length=100)]
@@ -65,6 +65,31 @@ def camera_calibration_owner(owner: str) -> int:
 def list_calibrations(owner: Owner):
     with DBshoots.transaction() as cursor:
         return DBsqlstatements.list_camera_calibrations(cursor, camera_calibration_owner(owner))
+
+
+@calibrations_router.get("/{calibration_id}")
+def saved_calibration(owner: Owner, calibration_id: CalibrationId):
+    owner_id = camera_calibration_owner(owner)
+    with DBshoots.transaction() as cursor:
+        saved = DBsqlstatements.get_camera_calibration(cursor, owner_id, calibration_id)
+    if saved is None:
+        raise HTTPException(404, "Camera calibration not found")
+
+    return {
+        "calibrationId": calibration_id,
+        "fileId": saved["AgentFileID"],
+        "filename": saved["ImageFilename"],
+        "measurements": {
+            **json.loads(saved["Points"]),
+            "cameraName": saved["CameraName"],
+            "lensName": saved["LensName"],
+            "focalLengthMm": saved["FocalLengthMm"],
+            "distanceCm": saved["DistanceCm"],
+            "quadrant": saved["Quadrant"],
+            "imageSize": [saved["ImageWidth"], saved["ImageHeight"]],
+        },
+        "awimTag": json.loads(saved["awimTag"]),
+    }
 
 
 @calibrations_router.post("/fit")
@@ -158,6 +183,7 @@ class ShootPatch(ClockSettings):
     filenameSuffix: FilenamePart | None = None
     defaultBracketSize: BracketSize | None = None
     locationId: Annotated[int, Field(gt=0)] | None = None
+    calibrationId: CalibrationId | None = None
 
     @field_validator(*SHOOT_COLUMNS)
     @classmethod
@@ -241,6 +267,7 @@ def shoot_response(shoot, rows):
         "filenamePrefix": shoot["FilenamePrefix"], "frameDigits": digits,
         "filenameSuffix": shoot["FilenameSuffix"], "defaultBracketSize": shoot["DefaultBracketSize"],
         "CamTimeError": shoot["CamTimeError"], "TZOffset": shoot["TZOffset"],
+        "calibrationId": shoot["CameraCalibrationID"],
         "nextLastFrameId": next_frame, "photos": photos,
     }
 
@@ -251,6 +278,7 @@ def photo_response(row):
         "photoId": row["photo_id"], "requestId": row["CaptureRequestID"],
         "recordedAtUtc": timestamp, "cameraReference": json.loads(row["CameraReference"]),
         "basename": row["Basename"], "uploadedFilename": row["UploadedFilename"],
+        "calibrationId": row["CameraCalibrationID"],
         "measurements": {field: row.get(field) for field in Measurements.model_fields},
         "locationId": row["LocationID"], "distanceFromCenter": row["DistanceFromCenter"],
     }
@@ -334,9 +362,17 @@ def patch_shoot(slug: Slug, payload: ShootPatch, owner: Owner):
         raise HTTPException(422, "Provide at least one photo setting")
     change_location = "locationId" in updates
     location_id = updates.pop("locationId", None)
+    change_calibration = "calibrationId" in updates
+    calibration_id = updates.pop("calibrationId", None)
     group_settings = {column: updates.pop(field) for field, column in SHOOT_COLUMNS.items() if field in updates}
     with DBshoots.transaction() as cursor:
         shoot = require_shoot(cursor, owner, slug, lock=True)
+        if change_calibration:
+            if calibration_id is not None and DBsqlstatements.get_camera_calibration(
+                cursor, camera_calibration_owner(owner), calibration_id,
+            ) is None:
+                raise HTTPException(404, "Camera calibration not found")
+            group_settings["CameraCalibrationID"] = calibration_id
         center = require_town_square(cursor, location_id)
         group_id = shoot["GroupID"]
         updated_shoot = {**shoot, **group_settings, **updates}
@@ -491,8 +527,19 @@ def finalize_photo(
             raise HTTPException(404, "Captured photo not found")
         if photo["Basename"]:
             if photo["UploadedFilename"] == filename:
-                return {"photoId": photo_id, "basename": photo["Basename"], "uploadedFilename": filename, "awimTag": json.loads(photo["awimTag"])}
+                return {
+                    "photoId": photo_id, "basename": photo["Basename"], "uploadedFilename": filename,
+                    "awimTag": json.loads(photo["awimTag"]), "calibrationId": photo["CameraCalibrationID"],
+                }
             raise HTTPException(409, "Photo already finalized using another image")
+        batch_calibration_id = shoot["CameraCalibrationID"]
+        if batch_calibration_id is None:
+            raise HTTPException(409, "Select and save a camera calibration for this batch before finalizing")
+        if calibration_id is not None and calibration_id != batch_calibration_id:
+            raise HTTPException(409, "The batch calibration changed. Reopen the batch to review it before finalizing.")
+        saved = DBsqlstatements.get_camera_calibration(cursor, camera_calibration_owner(owner), batch_calibration_id)
+        if saved is None:
+            raise HTTPException(404, "Camera calibration not found")
         candidates = match_candidates(shoot, DBshoots.photos(cursor, group_id), filename)
         if any(candidate["basename"] for candidate in candidates):
             raise HTTPException(409, "Image already assigned to another photo")
@@ -509,24 +556,14 @@ def finalize_photo(
                     if size > 100 * 1024 * 1024:
                         raise HTTPException(413, "Image exceeds 100 MiB")
                     output.write(chunk)
-            if calibration_id is not None:
-                saved = DBsqlstatements.get_camera_calibration(cursor, camera_calibration_owner(owner), calibration_id)
-                if saved is None:
-                    raise HTTPException(404, "Camera calibration not found")
-                calibration = json.loads(saved["awimTag"])
-            else:
-                try:
-                    calibration = json.loads(DEFAULT_CALIBRATION_PATH.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    raise HTTPException(503, "AWIM capture calibration could not be loaded") from None
             if not photo["SiteName"]:
                 raise HTTPException(422, "SiteName is needed to generate the basename")
             reviewed_time = camera_capture_utc.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
                 "+00:00", "Z") if camera_capture_utc else None
             try:
                 tag, derived = camera.generate_tag_from_exif_plus_misc(
-                    str(path), calibration, photo, reviewed_time, require_capture_utc=True,
-                    require_matching_frame=calibration_id is not None,
+                    str(path), json.loads(saved["awimTag"]), photo, reviewed_time, require_capture_utc=True,
+                    require_matching_frame=True,
                 )
                 capture = formatters.format_datetime(tag["awim Capture Moment"], "to string for filename")
                 basename = photo["SiteName"].replace(" ", "") + "-" + capture + "-" + stem.replace(" ", "").replace("_", "")
@@ -535,5 +572,6 @@ def finalize_photo(
                 derived.update(Basename=basename, awimTag=json.dumps(tag, allow_nan=False))
             except (ValueError, TypeError, KeyError, OSError) as error:
                 raise HTTPException(422, f"Unable to tag photo: {error}") from None
-        DBsqlstatements.update_scratchpad(tag, derived, filename, cursor=cursor)
-        return {"photoId": photo_id, "basename": basename, "uploadedFilename": filename, "awimTag": tag}
+        DBsqlstatements.update_scratchpad(tag, derived, filename, cursor=cursor, calibration_id=batch_calibration_id)
+        return {"photoId": photo_id, "basename": basename, "uploadedFilename": filename,
+                "awimTag": tag, "calibrationId": batch_calibration_id}

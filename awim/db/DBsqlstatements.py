@@ -31,6 +31,16 @@ ORDER BY p.photo_id;
 """, (group_id,), result_type='listdictionaries')
 
 
+def get_batch_calibration(group_id):
+    rows = DBfunctions.sql_execute("""
+SELECT c.calibration_id, c.awimTag
+FROM photos_groups g
+JOIN camera_calibrations c ON c.calibration_id = g.CameraCalibrationID
+WHERE g.group_id = ? AND g.GroupType = 'batch'
+""", (group_id,), result_type='listdictionaries')
+    return rows[0] if rows else None
+
+
 def get_photos_with_coordinates():
     results = DBfunctions.sql_execute("""
 SELECT photo_id, Latitude, Longitude
@@ -392,7 +402,7 @@ ON DUPLICATE KEY UPDATE
 
 
 # Duplicate data, but this puts the calculated values in the DB for a table view of how the awim tag values were calculated.
-def update_scratchpad(AWIMtag_dictionary, dev_dict, uploaded_filename, cursor=None):
+def update_scratchpad(AWIMtag_dictionary, dev_dict, uploaded_filename, cursor=None, *, calibration_id=None):
     momentcapture = formatters.format_datetime(AWIMtag_dictionary['awim Capture Moment'], 'to string for mysql')
     basename = dev_dict['Basename']
     photomsl = AWIMtag_dictionary['awim Location MSL']
@@ -403,7 +413,7 @@ def update_scratchpad(AWIMtag_dictionary, dev_dict, uploaded_filename, cursor=No
     dbid = AWIMtag_dictionary['awim DB id']
 
     qms_tuple = (momentcapture, basename, uploaded_filename, photomsl,
-                 one_side_actual_az, snapped_az, azart[0], azart[1], awimtag, dbid)
+                 one_side_actual_az, snapped_az, azart[0], azart[1], awimtag, calibration_id, dbid)
 
     statement = """
 UPDATE photos_awim
@@ -416,7 +426,8 @@ SET
     AzRefObj_SnappedAz = ?,
     Azimuth = ?,
     Artifae = ?,
-    awimTag = ?
+    awimTag = ?,
+    CameraCalibrationID = ?
 WHERE photo_id = ? ;
 """
     if cursor is not None:
@@ -471,7 +482,9 @@ FROM camera_calibrations WHERE OwnerPersonID = ? ORDER BY CreatedAt DESC, calibr
 
 def get_camera_calibration(cursor, owner_id, calibration_id):
     cursor.execute("""
-SELECT awimTag FROM camera_calibrations WHERE OwnerPersonID = ? AND calibration_id = ?
+SELECT AgentFileID, ImageFilename, ImageWidth, ImageHeight, CameraName, LensName,
+       FocalLengthMm, DistanceCm, Quadrant, Points, awimTag
+FROM camera_calibrations WHERE OwnerPersonID = ? AND calibration_id = ?
 """, (owner_id, calibration_id))
     return cursor.fetchone()
 

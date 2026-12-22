@@ -2,6 +2,24 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0009: batch-camera-calibration
+-- Take a backup and pause photo and group writers while these ALTERs take metadata locks.
+-- Both statements can be replayed. Existing batches and photos start with NULL calibration links.
+ALTER TABLE photos_groups
+  ADD COLUMN IF NOT EXISTS CameraCalibrationID BIGINT UNSIGNED NULL
+    COMMENT 'Saved camera calibration selected for future AWIM tag generation in this batch.',
+  ADD CONSTRAINT photos_groups_camera_calibration_fk
+    FOREIGN KEY IF NOT EXISTS photos_groups_camera_calibration_fk (CameraCalibrationID)
+    REFERENCES camera_calibrations (calibration_id) ON DELETE RESTRICT;
+
+ALTER TABLE photos_awim
+  ADD COLUMN IF NOT EXISTS CameraCalibrationID BIGINT UNSIGNED NULL
+    COMMENT 'Saved camera calibration that generated this photo AWIM tag. NULL for legacy tags and calibrations loaded from files.',
+  ADD CONSTRAINT photos_awim_camera_calibration_fk
+    FOREIGN KEY IF NOT EXISTS photos_awim_camera_calibration_fk (CameraCalibrationID)
+    REFERENCES camera_calibrations (calibration_id) ON DELETE RESTRICT;
+-- end migration 0009
+
 -- migration 0008: camera-calibrations
 -- Create a separate table. Existing photo and shoot writers can continue.
 -- Replay is safe if interrupted before the migration is recorded.

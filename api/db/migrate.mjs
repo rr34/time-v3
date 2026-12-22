@@ -435,6 +435,24 @@ async function verifyPhotos(connection, version) {
       throw new Error("Expected the camera_calibrations table with a numeric owner and primary key, a save request UUID, and LONGTEXT measurements and tag.");
     }
   }
+  if (version >= 9) {
+    const [links] = await connection.query(`
+      SELECT c.TABLE_NAME AS name, c.COLUMN_TYPE AS type, c.IS_NULLABLE AS nullable,
+             k.REFERENCED_TABLE_NAME AS referencedTable, k.REFERENCED_COLUMN_NAME AS referencedColumn
+      FROM information_schema.COLUMNS c
+      LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+        ON k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME
+        AND k.REFERENCED_TABLE_SCHEMA = c.TABLE_SCHEMA
+      WHERE c.TABLE_SCHEMA = DATABASE() AND c.COLUMN_NAME = 'CameraCalibrationID'
+        AND c.TABLE_NAME IN ('photos_groups', 'photos_awim')
+    `);
+    for (const table of ["photos_groups", "photos_awim"]) {
+      if (!links.some((link) => link.name === table && /^bigint(?:\(20\))? unsigned$/u.test(link.type) &&
+          link.nullable === "YES" && link.referencedTable === "camera_calibrations" && link.referencedColumn === "calibration_id")) {
+        throw new Error(`Expected ${table}.CameraCalibrationID to be a nullable foreign key to camera_calibrations.calibration_id.`);
+      }
+    }
+  }
   if (version >= 4) {
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
     await verifyCameraReferences(connection, false);

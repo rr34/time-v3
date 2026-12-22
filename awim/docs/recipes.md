@@ -17,7 +17,7 @@ Tasks:
 - `generate-metatext-files` — Generate JSON metadata files for every file in `working/`.
 - `cam-calibration` — Generate `cam_awim.json` from `working/calimage.jpg` and the editor's `working/calibration-measurements.json`. The legacy XLSX input remains available as `working/calspreadsheet.xlsx`.
 - `add-camfilenames-todb` — Insert camera file basenames from `working/` into the database.
-- `generate-image-tags` — Build AWIM tag JSONs and copy images for a batch group ID. Requires `--group-id`.
+- `generate-image-tags` — Build AWIM tag JSONs and copy images for a batch group ID. Requires `--group-id`. Uses the batch's saved calibration when selected. For an offline calibration, put one camera `cam_awim.json` file in `working/`.
 - `parse-brightstar-text` — Parse `working/V_50.txt` into CSV outputs.
 - `db-update` — Run database constellation name updates.
 
