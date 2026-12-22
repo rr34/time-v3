@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useEffect } from "react";
+import type { CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
 import './App.css';
 import ClockStrings from "./components/ClockStrings";
@@ -12,6 +13,7 @@ import { useIntervalTimestamp } from "./utils/functions";
 function App() {
   
   const [showPanel, setShowPanel] = useState(true);
+  const [foregroundOpacity, setForegroundOpacity] = useState(70);
   const [selectedScreen, setSelectedScreen] = useState<'screen' | 'strings' | 'glockenspiel'>('strings');
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -275,101 +277,111 @@ function App() {
   return (
     <>
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
-    <button
-      style={{
-        position: 'absolute',
-        top: 10,
-        left: 10,
-        zIndex: 101,
-        padding: '4px 8px',
-      }}
-      onClick={() => setShowPanel(!showPanel)}
-    >
-      {showPanel ? "Hide Controls" : "Show Controls"}
-    </button>
       {/* Floating Control Panel */}
-      {showPanel && (
       <div className="control-panel">
-        <label>
-          <input
-            type="radio"
-            value="strings"
-            checked={selectedScreen === 'strings'}
-            onChange={() => {
-              setSelectedScreen('strings');
-              setShowGlockenspielPicker(false);
-            }}
-          />
-          Clock Strings
-        </label>
-        <label>
-          <input
-            type="radio"
-            value="screen"
-            checked={selectedScreen === 'screen'}
-            onChange={() => {
-              setSelectedScreen('screen');
-              setShowGlockenspielPicker(false);
-            }}
-          />
-          Clock Gallery
-        </label>
         <button
           type="button"
-          className={`panel-mode-button ${selectedScreen === 'glockenspiel' ? 'is-active' : ''}`}
-          onClick={() => setShowGlockenspielPicker((isOpen) => !isOpen)}
+          className="control-panel-toggle"
+          aria-expanded={showPanel}
+          aria-controls="clock-controls"
+          onClick={() => setShowPanel((isOpen) => !isOpen)}
         >
-          Glockenspielen
+          {showPanel ? "Hide Controls" : "Show Controls"}
         </button>
-        {showGlockenspielPicker && (
-          <div className="glockenspiel-picker">
-            {glockenspielOptions.map((option) => (
-              <button
-                key={option.type}
-                type="button"
-                className={`glockenspiel-option ${selectedScreen === 'glockenspiel' && glockenspielType === option.type ? 'is-active' : ''}`}
-                onClick={() => {
-                  setGlockenspielType(option.type);
-                  setSelectedScreen('glockenspiel');
-                  setShowGlockenspielPicker(false);
-                }}
-              >
-                <span>{option.label}</span>
-                <small>{option.detail}</small>
-              </button>
-            ))}
-          </div>
-        )}
-        {canRestartGlockenspiel && (
+        <div id="clock-controls" hidden={!showPanel}>
+          <label>
+            <input
+              type="radio"
+              value="strings"
+              checked={selectedScreen === 'strings'}
+              onChange={() => {
+                setSelectedScreen('strings');
+                setShowGlockenspielPicker(false);
+              }}
+            />
+            Clock Strings
+          </label>
+          <label>
+            <input
+              type="radio"
+              value="screen"
+              checked={selectedScreen === 'screen'}
+              onChange={() => {
+                setSelectedScreen('screen');
+                setShowGlockenspielPicker(false);
+              }}
+            />
+            Clock Gallery
+          </label>
           <button
             type="button"
-            className="restart-glockenspiel-button"
-            onClick={() => setGlockenspielRestartKey((key) => key + 1)}
+            className={`panel-mode-button ${selectedScreen === 'glockenspiel' ? 'is-active' : ''}`}
+            onClick={() => setShowGlockenspielPicker((isOpen) => !isOpen)}
           >
-            Restart
+            Glockenspielen
           </button>
-        )}
-        <button
-          onClick={() => {
-            if (!activePhotoIds.length) return;
-            setActiveIndex((i) => (i - 1 + activePhotoIds.length) % activePhotoIds.length);
-          }}
-        >
-          Previous
-        </button>
-        <button
-          onClick={() => {
-            if (!activePhotoIds.length) return;
-            setActiveIndex((i) => (i + 1) % activePhotoIds.length);
-          }}
-        >
-          Next
-        </button>
+          {showGlockenspielPicker && (
+            <div className="glockenspiel-picker">
+              {glockenspielOptions.map((option) => (
+                <button
+                  key={option.type}
+                  type="button"
+                  className={`glockenspiel-option ${selectedScreen === 'glockenspiel' && glockenspielType === option.type ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setGlockenspielType(option.type);
+                    setSelectedScreen('glockenspiel');
+                    setShowGlockenspielPicker(false);
+                  }}
+                >
+                  <span>{option.label}</span>
+                  <small>{option.detail}</small>
+                </button>
+              ))}
+            </div>
+          )}
+          {canRestartGlockenspiel && (
+            <button
+              type="button"
+              className="restart-glockenspiel-button"
+              onClick={() => setGlockenspielRestartKey((key) => key + 1)}
+            >
+              Restart
+            </button>
+          )}
+          {selectedScreen !== 'strings' && (
+            <label className="foreground-opacity">
+              Foreground opacity <span aria-hidden="true">{foregroundOpacity}%</span>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                value={foregroundOpacity}
+                aria-valuetext={`${foregroundOpacity}%`}
+                onChange={(event) => setForegroundOpacity(event.currentTarget.valueAsNumber)}
+              />
+            </label>
+          )}
+          <button
+            onClick={() => {
+              if (!activePhotoIds.length) return;
+              setActiveIndex((i) => (i - 1 + activePhotoIds.length) % activePhotoIds.length);
+            }}
+          >
+            Previous
+          </button>
+          <button
+            onClick={() => {
+              if (!activePhotoIds.length) return;
+              setActiveIndex((i) => (i + 1) % activePhotoIds.length);
+            }}
+          >
+            Next
+          </button>
+        </div>
       </div>
-        )}
 
         {/* Clock display area */}
-        <div style={{ width: '100%', height: '100%', pointerEvents: 'none' }}>
+        <div className="clock-display" style={{ "--foreground-opacity": foregroundOpacity / 100 } as CSSProperties}>
           {
             selectedScreen === 'strings'
               ? <ClockStrings deo={DailyEventsObj} addHours={addHours} />

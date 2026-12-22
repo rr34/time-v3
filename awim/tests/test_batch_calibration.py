@@ -275,13 +275,31 @@ class BatchCalibrationTest(unittest.TestCase):
         self.assertTrue(tagged['awimTag']['awim Capture Moment Source'].startswith('Original JPEG'))
         self.assertEqual(self.cursor.execute.call_args.args[1][1], '2026-12-18 22:12:00')
 
+        clock_key = 'clock/9/' + 'a' * 64 + '.png'
+        saved_tag = json.dumps(tagged['awimTag'])
+        self.photo.update(Basename=tagged['basename'], UploadedFilename=tagged['uploadedFilename'],
+                          awimTag=saved_tag, ClockImageObjectKey=clock_key)
+        self.cursor.execute.reset_mock()
+        late = client.put(f'{url}/original-image', files={
+            'image': ('after-finalization.jpg', jpeg_at('2026:12:18 17:14:00'), 'image/jpeg'),
+        })
+        self.assertEqual(late.status_code, 200, late.text)
+        self.assertEqual(late.json()['basename'], tagged['basename'])
+        self.assertEqual(late.json()['originalImages'][-1], {'originalId': 3, 'filename': 'after-finalization.jpg'})
+        self.assertEqual(self.photo['awimTag'], saved_tag)
+        self.assertEqual(self.photo['ClockImageObjectKey'], clock_key)
+        self.assertEqual(json.loads(self.photo['SourceImageMetadata'])['originals.3.filename'], 'after-finalization.jpg')
+        self.cursor.execute.assert_not_called()
+
         removed = client.delete(original_url)
-        self.assertEqual(removed.json()['originalImages'], [{'originalId': 2, 'filename': 'second.jpg'}])
+        self.assertEqual(removed.json()['originalImages'], [
+            {'originalId': 2, 'filename': 'second.jpg'}, {'originalId': 3, 'filename': 'after-finalization.jpg'},
+        ])
         flat = json.loads(self.photo['SourceImageMetadata'])
         self.assertNotIn('originals.1.filename', flat)
         self.assertEqual(flat['originals.2.filename'], 'second.jpg')
         self.assertEqual(flat['filename'], 'hdr.png')
-        self.assertEqual(len(objects), 1)
+        self.assertEqual(len(objects), 2)
         self.assertIn(originals[2]['StorageKey'], objects)
 
     def test_new_calibration_saves_awim_object_without_an_agent_file(self):
@@ -311,7 +329,7 @@ class BatchCalibrationTest(unittest.TestCase):
         self.assertIsNone(writer.call_args.args[3])
         self.assertEqual(json.loads(writer.call_args.args[-1]), asset)
 
-    def test_existing_and_new_transparencies_use_the_same_clock_storage_flow(self):
+    def test_transparency_finalization_links_the_verified_clock_image(self):
         app = FastAPI()
         app.include_router(router)
         self.patches.enter_context(patch.dict('os.environ', {'AWIM_ADMIN_TOKEN': 'A' * 48}))
@@ -360,7 +378,6 @@ class BatchCalibrationTest(unittest.TestCase):
 
         self.patches.enter_context(patch.object(DBshoots, 'set_selected_image', side_effect=set_selected))
         self.patches.enter_context(patch.object(DBshoots, 'set_clock_image', side_effect=set_clock_key))
-        self.patches.enter_context(patch.object(DBshoots, 'agent_file_in_use', return_value=False))
         self.shoot['CameraCalibrationID'] = 21
         file = lambda: {'image': (filename, png, 'image/png')}
         upload = client.put(f'{url}/transparency', files=file())
@@ -375,22 +392,7 @@ class BatchCalibrationTest(unittest.TestCase):
             })
         self.assertEqual(finalized.status_code, 200, finalized.text)
         self.assertEqual(self.photo['ClockImageObjectKey'], f'clock/9/{digest}.png')
-        first_objects = list(seen)
-
-        set_selected(self.cursor, 9, {'filename': filename, 'fileId': 685})
-        self.photo.update(Basename=finalized.json()['basename'], UploadedFilename=filename,
-                          awimTag=json.dumps(finalized.json()['awimTag']), ClockImageObjectKey=None)
-        objects.clear()
-        seen.clear()
-        moved = client.put(f'{url}/transparency', files=file(), data={'file_id': '685', 'transfer': 'true'})
-        self.assertEqual(moved.status_code, 200, moved.text)
-        self.assertEqual(seen, first_objects)
-        receipt = client.get(f'{url}/transparency-transfer')
-        self.assertEqual(receipt.status_code, 200, receipt.text)
-        self.assertEqual(receipt.json(), {'fileId': 685, 'sha256': digest, 'byteSize': len(png), 'canRemove': True})
-        objects.pop(self.photo['ClockImageObjectKey'])
-        rejected = client.get(f'{url}/transparency-transfer')
-        self.assertEqual(rejected.status_code, 503)
+        self.assertEqual(seen, [f'transparencies/9/{digest}.png', f'clock/9/{digest}.png'])
 
     def test_finalization_uses_batch_calibration_and_records_it_with_the_tag(self):
         reviewed_time = datetime(2025, 6, 1, 2, tzinfo=timezone.utc)

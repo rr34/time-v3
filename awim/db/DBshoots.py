@@ -188,11 +188,3 @@ def save_source_image_metadata(cursor, photo_id, metadata):
 
 def set_clock_image(cursor, photo_id, key):
     cursor.execute("UPDATE photos_awim SET ClockImageObjectKey = ? WHERE photo_id = ?", (key, photo_id))
-
-
-def agent_file_in_use(cursor, file_id):
-    cursor.execute("""
-SELECT EXISTS(SELECT 1 FROM photos_awim WHERE JSON_VALUE(CameraReference, '$.selectedImage.fileId') = ?)
-    OR EXISTS(SELECT 1 FROM camera_calibrations WHERE AgentFileID = ?) AS in_use
-""", (file_id, file_id))
-    return cursor.fetchone()["in_use"]

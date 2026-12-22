@@ -124,13 +124,13 @@ authenticated AWIM API. Temporary working files are discarded after parsing.
 
 On `/v1/shoots/{slug}/photos/{photoId}`, use multipart `PUT /original-image`
 with an `image` part (`.jpg` or `.jpeg`, up to 100 MiB) to attach and
-scan an original. Uploads of the same bytes to the same photo reuse the link.
+scan an original. A finalized photo also accepts originals. Their fields
+are added to the source metadata archive, and the saved clock tag and PNG
+continue to serve as before. Uploads of the same bytes reuse the file link.
 Use GET or DELETE on `/original-images/{originalId}` to download or remove a
 JPEG. POST JSON to `/original-images/{originalId}/metadata-scan` to re-scan it.
-POST multipart `image` and `file_id` to `/metadata-scan` to re-scan the
-transparency. Set `replaceSourceMetadata` (JSON) or
-`replace_source_metadata` (multipart) to refresh that file's fields in the
-shared archive. Finalization uses a reviewed time when supplied, then the
+POST JSON to `/transparency-scan` to re-scan the saved transparency.
+Set `replaceSourceMetadata` to refresh that file's fields in the shared archive. Finalization uses a reviewed time when supplied, then the
 first original with a usable timestamp in attachment order, then the
 transparency's time.
 
@@ -144,13 +144,7 @@ transparency's time.
    offset. AWIM reads the stored PNG, generates the tag, and verifies the
    immutable `clock/<photo_id>/<sha256>.png` object before linking it to the
    photo. The existing clock and tag memberships determine where it appears.
-3. Use **Move batch transparencies from Agent to AWIM** in Agent to transfer
-   previously attached files. Finalized photos get their clock image links
-   during transfer. Agent removes the old R2 object only after AWIM verifies
-   the new image and the photo's link and confirms no other AWIM record needs
-   the Agent file. Failed transfers can be retried. A saved legacy calibration
-   has an equivalent transfer button in the calibration editor.
-4. Apply migration `0013` before deploying the new Agent and AWIM code. AWIM
+3. Apply migration `0013` for AWIM-backed calibration storage. AWIM
    stores saved calibration JPEGs under `calibrations/` in the same bucket.
 
 To inspect azimuth and artifae before finalizing, POST JSON with the
