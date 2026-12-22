@@ -5,6 +5,12 @@
   text-align: center;
 }
 
+.clock-app {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+}
+
 .aspect-container {
   position: relative;
   width: 100vw;

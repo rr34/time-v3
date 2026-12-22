@@ -1,0 +1,172 @@
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  src: url("../assets/barlow-semi-condensed-semibold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+.clock-strings {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 4rem 1.25rem 3rem;
+  background: radial-gradient(ellipse at 50% 42%, #201b15, #100f0e 70%, #0b0a0a);
+  color: #ded6c8;
+  font-family: Georgia, serif;
+  font-size: clamp(1.05rem, 0.85rem + 0.6vw, 1.4rem);
+  line-height: 1.55;
+  text-align: center;
+}
+
+.clock-strings-content {
+  width: min(100%, 78rem);
+}
+
+.clock-strings-section--sun {
+  --readout-color: #ffd099;
+  --readout-highlight: #fff0cd;
+  --readout-edge: #a3683e;
+  --readout-depth: #5f301b;
+  --readout-unit: #ebbc89;
+  --section-rule: #78513a;
+}
+
+.clock-strings-section--moon {
+  --readout-color: #d7dee9;
+  --readout-highlight: #f1f4ff;
+  --readout-edge: #7b8597;
+  --readout-depth: #3b4250;
+  --readout-unit: #bbc4d2;
+  --section-rule: #505866;
+}
+
+.clock-strings-section + .clock-strings-section {
+  margin-top: clamp(1.75rem, 4vh, 3rem);
+}
+
+.clock-strings-section h2 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.9rem;
+  margin: 0 0 0.55rem;
+  color: #eee2cd;
+  font-size: 0.8em;
+  font-weight: normal;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.clock-strings-section h2::before,
+.clock-strings-section h2::after {
+  width: min(16vw, 6rem);
+  height: 1px;
+  background: var(--section-rule);
+  content: "";
+}
+
+.clock-strings-section p {
+  margin: 0.2em 0 0;
+  text-wrap: pretty;
+}
+
+.clock-strings-section .clock-strings-twilight {
+  color: #eee2cd;
+}
+
+.clock-strings-section .clock-strings-coordinates {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: clamp(1.25rem, 4vw, 3rem);
+  margin-bottom: 0.35em;
+}
+
+.clock-strings-coordinates > span {
+  white-space: nowrap;
+}
+
+.clock-strings-value {
+  color: var(--readout-color);
+  font-family: "Barlow Semi Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+  text-shadow:
+    0 -0.025em var(--readout-highlight),
+    0 0.045em var(--readout-edge),
+    0 0.085em var(--readout-depth),
+    0 0.15em 0.25em #0009;
+}
+
+.clock-strings-digit {
+  display: inline-block;
+  transform-origin: center 65%;
+}
+
+.clock-strings-accessible-value {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  user-select: none;
+}
+
+.clock-strings-coordinates .clock-strings-value {
+  margin-left: 0.18em;
+}
+
+.clock-strings-unit {
+  color: var(--readout-unit);
+  text-shadow: none;
+}
+
+.clock-strings-footer {
+  margin-top: 1.5rem;
+  color: white;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+@media (width > 64rem) and (height > 42rem) {
+  .clock-strings {
+    font-size: clamp(1.25rem, min(1.87vw, 3.3dvh), 1.85rem);
+  }
+
+  .clock-strings-section h2 {
+    font-size: clamp(0.9rem, 1.25vw, 1.125rem);
+  }
+}
+
+@media (max-width: 36rem) {
+  .clock-strings {
+    font-size: clamp(0.9rem, 4.35vw, 1.05rem);
+  }
+}
+
+@media (max-width: 64rem), (max-height: 42rem) {
+  .clock-app:has(.clock-strings) {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    height: auto;
+    min-height: 100dvh;
+    background-color: #0b0a0a;
+  }
+
+  .clock-app:has(.clock-strings) > .control-panel {
+    position: relative;
+    inset: auto;
+    justify-self: end;
+    margin: 1rem 1rem 0;
+  }
+
+  .clock-strings {
+    height: 100%;
+    min-height: 0;
+    padding: 1.5rem 1rem 2rem;
+  }
+}

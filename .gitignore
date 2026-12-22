@@ -14,6 +14,7 @@ dist-ssr
 api/public/clockimages
 api/.env
 client/.env
+client/.env.live
 
 # Editor directories and files
 .vscode/*

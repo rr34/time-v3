@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { formatIndustrialDate, msToTime } from "../utils/functions";
-import { DailyEventsObj } from "../types/interfaces";
-import { useIntervalTimestamp } from "../utils/functions";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/functions";
+import type { DailyEventsObj } from "../types/interfaces";
+import "./ClockStrings.css";
 
 
 function getSunTwilightString(artifaes: number[], currentIndex: number, windowSize: number = 50): string {
@@ -23,8 +24,66 @@ function getSunTwilightString(artifaes: number[], currentIndex: number, windowSi
   // 0.5332 is the diameter of the sun, so half of it should be when the sun breaks the horizon ignoring atmospheric light bending effect
   if (currentArt < 0.5332/2) {
     return last > first ? "Sunrise" : "Sunset";
-}
+  }
   return "Day";
+}
+
+interface ClockValueProps {
+  value: number | string | null | undefined;
+  degrees?: boolean;
+}
+
+function ClockDigits({ text }: { text: string }) {
+  const runRef = useRef<HTMLSpanElement>(null);
+  const previousText = useRef(text);
+
+  useLayoutEffect(() => {
+    const previous = previousText.current;
+    previousText.current = text;
+    if (previous === text || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    runRef.current?.querySelectorAll<HTMLSpanElement>("[data-digit-index]").forEach((digit) => {
+      const index = Number(digit.dataset.digitIndex);
+      if (previous[index] === text[index]) return;
+
+      digit.getAnimations().forEach((animation) => animation.cancel());
+      digit.animate(
+        [
+          { transform: "perspective(2em) rotateX(-75deg)", color: "var(--readout-highlight)" },
+          { transform: "perspective(2em) rotateX(0deg)", color: "var(--readout-color)" },
+        ],
+        { duration: 180, easing: "ease-out" },
+      );
+    });
+  }, [text]);
+
+  return (
+    <span ref={runRef}>
+      {text.split("").map((character, index) => (
+        /\d/.test(character)
+          ? <span key={index} className="clock-strings-digit" data-digit-index={index}>{character}</span>
+          : character
+      ))}
+    </span>
+  );
+}
+
+function ClockValue({ value, degrees }: ClockValueProps) {
+  if (value == null) return <span className="clock-strings-value">—</span>;
+
+  const text = String(value).replace(/^-/, "−");
+  const [reading, dayUnit, time] = text.split(/ (days?), /);
+
+  return (
+    <span className="clock-strings-value">
+      <span className="clock-strings-accessible-value">{text}{degrees && "°"}</span>
+      <span aria-hidden="true">
+        <ClockDigits text={reading} />
+        {degrees && "°"}
+        {dayUnit && <> <span className="clock-strings-unit">{dayUnit},</span> <ClockDigits text={time} /></>}
+      </span>
+    </span>
+  );
 }
 
 
@@ -44,95 +103,66 @@ const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
       setMoonIndex(deo.moondaily.findIndex((date) => nowSecond < date)); // sets moonIndex to the index of the next event to occur
       setDetailIndex(deo.momentsarrayDetails.findIndex((date) => nowSecond < date)); // sets detailIndex to the index of the next timestamp
     }
-  }, [nowSecond, deo.sundaily, deo.moondaily]);
+  }, [nowSecond, deo.sundaily, deo.moondaily, deo.momentsarrayDetails]);
 
 
-  const timeStyle: React.CSSProperties = {
-    fontFamily: "'Courier New', monospace, 'Orbitron'",
-    fontSize: '1.8rem',
-    color: '#F5EBFF',
-    margin: '0 0.3rem',
-    fontWeight: 800,
-  };
+  const sun = deo.sunmoonDetails?.sun;
+  const moon = deo.sunmoonDetails?.moon;
+  const sunArtifaes = sun?.artifaes;
+  const twilight = typeof sunArtifaes?.[detailIndex] === "number"
+    ? getSunTwilightString(sunArtifaes, detailIndex)
+    : "Loading…";
 
-    let suntwilightsstring: React.ReactNode = "twilights string";
-    let sundetailsstring: React.ReactNode = "sun details string";
-    let suneventsstring: React.ReactNode = "sun events string";
-    let daynightlengthstring: React.ReactNode = "day and night lengths string";
-    let moondetailsstring: React.ReactNode = "moon details string";
-    let moonphaseanglestring: React.ReactNode = "moon phase angle string";
-    let moonphasestring: React.ReactNode = "moon phase string";
-    let mooneventstring: React.ReactNode = "moon events string";
-    let industrialdtstring: React.ReactNode = "industrial datetime string";
-    let comptime: React.ReactNode = "computer time";
+  let sunEvents: ReactNode = null;
+  let dayNightLength: ReactNode = null;
+  let moonEvents: ReactNode = null;
+  let moonPhase: ReactNode = null;
 
-// sun twilights string
-suntwilightsstring = <>
-  {typeof deo.sunmoonDetails?.sun.artifaes?.[detailIndex] === "number"
-    ? getSunTwilightString(deo.sunmoonDetails.sun.artifaes, detailIndex)
-    : "Loading..."}
-</>;
-
-// sun details string
-  sundetailsstring = <>
-    Sun azimuth, artifae: <span style={timeStyle}>{deo.sunmoonDetails?.sun.azimuths?.[detailIndex] ?? 'Loading...'}°, {deo.sunmoonDetails?.sun.artifaes?.[detailIndex] ?? 'Loading...'}°</span>
-  </>;
-
-// sun events string
+  // sun events string
   if (sunIndex === 4 || sunIndex === 8) {
     const since_ms = nowSecond - deo.sundaily[sunIndex - 1];
     const until_ms = deo.sundaily[sunIndex] - nowSecond;
-    suneventsstring = <>
-      <span style={timeStyle}>{msToTime(since_ms)}</span> since midnight at artifae {deo.sundailydata?.artifaes?.[sunIndex-1] ?? 'Loading...'}°.{" "}
-      <span style={timeStyle}>{msToTime(until_ms)}</span> until sunrise at azimuth {deo.sundailydata?.azimuths?.[sunIndex] ?? 'Loading...'}°.
+    sunEvents = <>
+      <ClockValue value={msToTime(since_ms)} /> since midnight at artifae <ClockValue value={deo.sundailydata?.artifaes?.[sunIndex-1]} degrees />.{" "}
+      <ClockValue value={msToTime(until_ms)} /> until sunrise at azimuth <ClockValue value={deo.sundailydata?.azimuths?.[sunIndex]} degrees />.
     </>;
   } else if (sunIndex === 5 || sunIndex === 9) {
     const since_ms = nowSecond - deo.sundaily[sunIndex - 1];
     const until_ms = deo.sundaily[sunIndex] - nowSecond;
-    suneventsstring = <>
-      <span style={timeStyle}>{msToTime(since_ms)}</span> since sunrise at azimuth {deo.sundailydata?.azimuths?.[sunIndex-1] ?? 'Loading...'}°.{" "}
-      <span style={timeStyle}>{msToTime(until_ms)}</span> until high noon at artifae {deo.sundailydata?.artifaes?.[sunIndex] ?? 'Loading...'}°.
+    sunEvents = <>
+      <ClockValue value={msToTime(since_ms)} /> since sunrise at azimuth <ClockValue value={deo.sundailydata?.azimuths?.[sunIndex-1]} degrees />.{" "}
+      <ClockValue value={msToTime(until_ms)} /> until high noon at artifae <ClockValue value={deo.sundailydata?.artifaes?.[sunIndex]} degrees />.
     </>;
   } else if (sunIndex === 6) {
     const since_ms = nowSecond - deo.sundaily[sunIndex - 1];
     const until_ms = deo.sundaily[sunIndex] - nowSecond;
-    suneventsstring = <>
-      <span style={timeStyle}>{msToTime(since_ms)}</span> since high noon at artifae {deo.sundailydata?.artifaes?.[sunIndex-1] ?? 'Loading...'}°.{" "}
-      <span style={timeStyle}>{msToTime(until_ms)}</span> until sunset at azimuth {deo.sundailydata?.azimuths?.[sunIndex] ?? 'Loading...'}°.
+    sunEvents = <>
+      <ClockValue value={msToTime(since_ms)} /> since high noon at artifae <ClockValue value={deo.sundailydata?.artifaes?.[sunIndex-1]} degrees />.{" "}
+      <ClockValue value={msToTime(until_ms)} /> until sunset at azimuth <ClockValue value={deo.sundailydata?.azimuths?.[sunIndex]} degrees />.
     </>;
   } else if (sunIndex === 7) {
     const since_ms = nowSecond - deo.sundaily[sunIndex - 1];
     const until_ms = deo.sundaily[sunIndex] - nowSecond;
-    suneventsstring = <>
-      <span style={timeStyle}>{msToTime(since_ms)}</span> since sunset at azimuth {deo.sundailydata?.azimuths?.[sunIndex-1] ?? 'Loading...'}°.{" "}
-      <span style={timeStyle}>{msToTime(until_ms)}</span> until midnight at artifae {deo.sundailydata?.artifaes?.[sunIndex] ?? 'Loading...'}°.
+    sunEvents = <>
+      <ClockValue value={msToTime(since_ms)} /> since sunset at azimuth <ClockValue value={deo.sundailydata?.azimuths?.[sunIndex-1]} degrees />.{" "}
+      <ClockValue value={msToTime(until_ms)} /> until midnight at artifae <ClockValue value={deo.sundailydata?.artifaes?.[sunIndex]} degrees />.
     </>;
   }
 
-  // moon details string
-    moondetailsstring = <>
-      Moon azimuth, artifae: <span style={timeStyle}>{deo.sunmoonDetails?.moon.azimuths?.[detailIndex] ?? 'Loading...'}°, {deo.sunmoonDetails?.moon.artifaes?.[detailIndex] ?? 'Loading...'}°</span>
-    </>;
-  
-  // moon phase angle string
-    moonphaseanglestring = <>
-      Moon phase angle: <span style={timeStyle}>{deo.sunmoonDetails?.moon.moonphaseangles?.[detailIndex] ?? 'Loading...'}°</span>
-    </>;
-  
   // moon events string
   if (moonIndex === 2 || moonIndex === 4) {
     const since_ms = nowSecond - deo.moondaily[moonIndex - 1];
     const until_ms = deo.moondaily[moonIndex] - nowSecond;
-    mooneventstring = <>
-      <span style={timeStyle}>{msToTime(since_ms)}</span> since moonset at azimuth {deo.moondailydata?.azimuths?.[moonIndex-1] ?? 'Loading...'}°.{" "}
-      <span style={timeStyle}>{msToTime(until_ms)}</span> until moonrise at azimuth {deo.moondailydata?.azimuths?.[moonIndex] ?? 'Loading...'}°.
+    moonEvents = <>
+      <ClockValue value={msToTime(since_ms)} /> since moonset at azimuth <ClockValue value={deo.moondailydata?.azimuths?.[moonIndex-1]} degrees />.{" "}
+      <ClockValue value={msToTime(until_ms)} /> until moonrise at azimuth <ClockValue value={deo.moondailydata?.azimuths?.[moonIndex]} degrees />.
     </>;
   } else if (moonIndex === 3 || moonIndex === 5) {
     const since_ms = nowSecond - deo.moondaily[moonIndex - 1];
     const until_ms = deo.moondaily[moonIndex] - nowSecond;
-    mooneventstring = <>
-      <span style={timeStyle}>{msToTime(since_ms)}</span> since moonrise at azimuth {deo.moondailydata?.azimuths?.[moonIndex-1] ?? 'Loading...'}°.{" "}
-      <span style={timeStyle}>{msToTime(until_ms)}</span> until moonset at azimuth {deo.moondailydata?.azimuths?.[moonIndex] ?? 'Loading...'}°.
+    moonEvents = <>
+      <ClockValue value={msToTime(since_ms)} /> since moonrise at azimuth <ClockValue value={deo.moondailydata?.azimuths?.[moonIndex-1]} degrees />.{" "}
+      <ClockValue value={msToTime(until_ms)} /> until moonset at azimuth <ClockValue value={deo.moondailydata?.azimuths?.[moonIndex]} degrees />.
     </>;
   }
 
@@ -142,26 +172,26 @@ suntwilightsstring = <>
   if (Math.abs(timedelta_new) < Math.abs(timedelta_full) && Math.sign(timedelta_new) > 0) {
     const timedelta_str: string = msToTime(Math.abs(timedelta_new));
     const eclipse_string: string = (deo.nearestnewangle > 178.5) ? ' > ~~178.5° means solar eclipse.' : '';
-    moonphasestring = <>
-      Waxing crescent. <span style={timeStyle}>{timedelta_str}</span> since new moon at {deo.nearestnewangle.toString()}° phase angle.{eclipse_string}
+    moonPhase = <>
+      Waxing crescent. <ClockValue value={timedelta_str} /> since new moon at <ClockValue value={deo.nearestnewangle} degrees /> phase angle.{eclipse_string}
     </>;
   } else if (Math.abs(timedelta_new) < Math.abs(timedelta_full) && Math.sign(timedelta_new) < 0) {
     const timedelta_str: string = msToTime(Math.abs(timedelta_new));
     const eclipse_string: string = (deo.nearestnewangle > 178.5) ? ' > than ~~178.5° means solar eclipse.' : '';
-    moonphasestring = <>
-      Waning crescent. <span style={timeStyle}>{timedelta_str}</span> until new moon at {deo.nearestnewangle.toString()}° phase angle.{eclipse_string}
+    moonPhase = <>
+      Waning crescent. <ClockValue value={timedelta_str} /> until new moon at <ClockValue value={deo.nearestnewangle} degrees /> phase angle.{eclipse_string}
     </>;
   } else if (Math.abs(timedelta_new) > Math.abs(timedelta_full) && Math.sign(timedelta_full) > 0) {
     const timedelta_str: string = msToTime(Math.abs(timedelta_full));
     const eclipse_string: string = (deo.nearestfullangle < 1.5) ? ' < ~1.5° means lunar eclipse.' : '';
-    moonphasestring = <>
-      Waning gibbous. <span style={timeStyle}>{timedelta_str}</span> since full moon at {deo.nearestfullangle.toString()}° phase angle.{eclipse_string}
+    moonPhase = <>
+      Waning gibbous. <ClockValue value={timedelta_str} /> since full moon at <ClockValue value={deo.nearestfullangle} degrees /> phase angle.{eclipse_string}
     </>;
   } else if (Math.abs(timedelta_new) > Math.abs(timedelta_full) && Math.sign(timedelta_full) < 0) {
     const timedelta_str: string = msToTime(Math.abs(timedelta_full));
     const eclipse_string: string = (deo.nearestfullangle < 1.5) ? ' < ~1.5° means lunar eclipse.' : '';
-    moonphasestring = <>
-      Waxing gibbous. <span style={timeStyle}>{timedelta_str}</span> until full moon at {deo.nearestfullangle.toString()}° phase angle.{eclipse_string}
+    moonPhase = <>
+      Waxing gibbous. <ClockValue value={timedelta_str} /> until full moon at <ClockValue value={deo.nearestfullangle} degrees /> phase angle.{eclipse_string}
     </>;
   }
 
@@ -170,63 +200,53 @@ suntwilightsstring = <>
     const day_ms = deo.sundaily[6] - deo.sundaily[4];
     const night_ms = deo.sundaily[4] - deo.sundaily[2];
     const daylengthchange_ms = day_ms - (deo.sundaily[2] - deo.sundaily[0]);
-    daynightlengthstring = <>
-      <span style={timeStyle}>{msToTime(day_ms, false)}</span> day length / <span style={timeStyle}>{msToTime(night_ms, false)}</span> night length. Change: <span style={timeStyle}>{msToTime(daylengthchange_ms, true, true)}</span>
+    dayNightLength = <>
+      <ClockValue value={msToTime(day_ms, false)} /> day length / <ClockValue value={msToTime(night_ms, false)} /> night length. Change: <ClockValue value={msToTime(daylengthchange_ms, true, true)} />
     </>;
   } else if (sunIndex === 6 || sunIndex === 7) {
       const day_ms = deo.sundaily[6] - deo.sundaily[4];
       const night_ms = deo.sundaily[8] - deo.sundaily[6];
       const daylengthchange_ms = day_ms - (deo.sundaily[2] - deo.sundaily[0]);
-      daynightlengthstring = <>
-      <span style={timeStyle}>{msToTime(day_ms, false)}</span> day length / <span style={timeStyle}>{msToTime(night_ms, false)}</span> night length. Change: <span style={timeStyle}>{msToTime(daylengthchange_ms, true, true)}</span>
+      dayNightLength = <>
+      <ClockValue value={msToTime(day_ms, false)} /> day length / <ClockValue value={msToTime(night_ms, false)} /> night length. Change: <ClockValue value={msToTime(daylengthchange_ms, true, true)} />
     </>;
   } else if (sunIndex === 8 || sunIndex === 9) {
       const day_ms = deo.sundaily[10] - deo.sundaily[8];
       const night_ms = deo.sundaily[8] - deo.sundaily[6];
-      const daylengthchange_ms = day_ms - (deo.sundaily[6] - deo.sundaily[4]);
-    daynightlengthstring = <>
-      <span style={timeStyle}>{msToTime(day_ms, false)}</span> day length / <span style={timeStyle}>{msToTime(night_ms, false)}</span> night length. Change: <span style={timeStyle}>{msToTime(daylengthchange_ms, true, true)}</span>
+    const daylengthchange_ms = day_ms - (deo.sundaily[6] - deo.sundaily[4]);
+    dayNightLength = <>
+      <ClockValue value={msToTime(day_ms, false)} /> day length / <ClockValue value={msToTime(night_ms, false)} /> night length. Change: <ClockValue value={msToTime(daylengthchange_ms, true, true)} />
     </>;
   }
 
-  // industrial time string
-  industrialdtstring = (
-    <><br/>Industrial Time: {formatIndustrialDate(nowSecond, true)}</>
-  );
-  comptime = <>Computer Time: {new Date(nowSecond).toISOString()}</>;
-
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
-        height: '100vh',
-        width: '100vw',
-        backgroundColor: 'black',
-        color: 'white',
-        padding: '1rem',
-        textAlign: 'center',
-        fontFamily: 'Georgia, serif',
-        fontSize: '1.5rem',
-      }}
-    >
-      <p>
-        {suntwilightsstring}<br />
-        {sundetailsstring}<br />
-        {suneventsstring}<br />
-        {daynightlengthstring}<br /><br />
-        Moon<br />
-        {moondetailsstring}<br />
-        {mooneventstring}<br />
-        {moonphaseanglestring}<br />
-        {moonphasestring}<br />
-        <span style={{ fontSize: '0.8rem' }}>
-        {industrialdtstring}<br />
-        {comptime}
-        </span>
-      </p>
+    <div className="clock-strings">
+      <div className="clock-strings-content">
+        <section className="clock-strings-section clock-strings-section--sun" aria-labelledby="clock-strings-sun">
+          <h2 id="clock-strings-sun">Sun</h2>
+          <p className="clock-strings-twilight">{twilight}</p>
+          <p className="clock-strings-coordinates">
+            <span>Azimuth <ClockValue value={sun?.azimuths?.[detailIndex]} degrees /></span>
+            <span>Artifae <ClockValue value={sunArtifaes?.[detailIndex]} degrees /></span>
+          </p>
+          {sunEvents && <p>{sunEvents}</p>}
+          {dayNightLength && <p>{dayNightLength}</p>}
+        </section>
+        <section className="clock-strings-section clock-strings-section--moon" aria-labelledby="clock-strings-moon">
+          <h2 id="clock-strings-moon">Moon</h2>
+          <p className="clock-strings-coordinates">
+            <span>Azimuth <ClockValue value={moon?.azimuths?.[detailIndex]} degrees /></span>
+            <span>Artifae <ClockValue value={moon?.artifaes?.[detailIndex]} degrees /></span>
+          </p>
+          {moonEvents && <p>{moonEvents}</p>}
+          <p>Moon phase angle: <ClockValue value={moon?.moonphaseangles?.[detailIndex]} degrees /></p>
+          {moonPhase && <p>{moonPhase}</p>}
+        </section>
+        <div className="clock-strings-footer">
+          Industrial Time: {formatIndustrialDate(nowSecond, true)}<br />
+          Computer Time: {new Date(nowSecond).toISOString()}
+        </div>
+      </div>
     </div>
   );
 };

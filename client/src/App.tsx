@@ -276,7 +276,7 @@ function App() {
 
   return (
     <>
-    <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
+    <div className="clock-app">
       {/* Floating Control Panel */}
       <div className="control-panel">
         <button
