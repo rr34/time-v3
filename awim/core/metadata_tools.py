@@ -164,10 +164,57 @@ def archive_source_metadata(metadata, filename, file_id=None):
     for prefix, packet in packets:
         flat.update({f'{prefix}.xml{field}': value for field, value in xml_fields(packet).items()})
         flat.update({f'{prefix}.json.{field}': value for field, value in json_fields(packet).items()})
+    return serialize_archive(flat)
+
+
+def serialize_archive(flat):
+    if not flat:
+        return None
     archived = json.dumps(flat, ensure_ascii=False, allow_nan=False)
     if len(archived.encode('utf-8')) > MAX_METADATA_BYTES:
         raise MetadataLimitError()
     return archived
+
+
+def replace_source_archive(existing, replacement, *, original_id=None):
+    """Update one file's fields without touching any other file in the flat archive."""
+    flat = json.loads(existing) if existing else {}
+    fields = json.loads(replacement) if replacement else {}
+    if original_id is None:
+        combined = {key: value for key, value in flat.items() if key.startswith('originals.')}
+        combined.update(fields)
+    else:
+        prefix = f'originals.{original_id}.'
+        combined = {key: value for key, value in flat.items() if not key.startswith(prefix)}
+        combined.update({prefix + key: value for key, value in fields.items()})
+    return serialize_archive(combined)
+
+
+def source_archive_has_image(archive, *, original_id=None):
+    flat = json.loads(archive) if archive else {}
+    key = 'filename' if original_id is None else f'originals.{original_id}.filename'
+    return key in flat
+
+
+def archived_original_metadata(archive):
+    flat = json.loads(archive) if archive else {}
+    originals = {}
+    for key, value in flat.items():
+        if key.startswith('originals.'):
+            _, original_id, field = key.split('.', 2)
+            originals.setdefault(int(original_id), {})[field] = value
+    return [archived_jpeg_metadata(fields) for _, fields in sorted(originals.items())]
+
+
+def archived_jpeg_metadata(flat):
+    """Restore the JPEG fields used by the capture time reader from flat JSON."""
+    source = {key: {} for key in ('exif', 'iptc', 'xmp')}
+    for key, value in flat.items():
+        family, _, field = key.partition('.')
+        if family in source:
+            source[family][field] = value
+    source['rawXmp'] = flat.get('rawXmp')
+    return source
 
 
 def get_metadata(image_file_path, *, source=None):

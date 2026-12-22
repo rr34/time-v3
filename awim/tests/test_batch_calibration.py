@@ -2,17 +2,19 @@
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 from io import BytesIO
+from tempfile import TemporaryDirectory
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from fastapi import HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 
 from shoot_api import (
     DBshoots, DBsqlstatements, SelectedImage, ShootPatch, clear_photo_image, finalize_photo,
-    match_candidates, patch_shoot, preview_photo_angles, select_photo_image, select_photo_image_file,
+    match_candidates, patch_shoot, preview_photo_angles, router, select_photo_image, select_photo_image_file,
 )
 
 
@@ -142,6 +144,106 @@ class BatchCalibrationTest(unittest.TestCase):
         self.assertEqual(result['awimTag']['awim Capture Moment'], '2026-12-18T23:30:00Z')
         self.assertEqual(self.cursor.execute.call_args.args[1][1], '2026-12-18 23:30:00')
         self.assertIn('2026-12-18T18:30:00-05:00', json.loads(self.archive.call_args.args[2]).values())
+
+    def test_original_jpeg_is_owned_by_awim_and_supplies_transparency_capture_time(self):
+        originals = {}
+        self.photo['SourceImageMetadata'] = json.dumps({'filename': 'hdr.png', 'fileId': 685})
+
+        def update_list():
+            self.photo['OriginalImages'] = json.dumps([
+                {'originalId': ident, 'filename': row['Filename']} for ident, row in originals.items()
+            ])
+
+        def store(cursor, photo_id, filename, key, digest):
+            ident = len(originals) + 1
+            originals[ident] = {'original_id': ident, 'Filename': filename, 'StorageKey': key, 'ContentSha256': digest}
+            update_list()
+            return ident
+
+        def remove(cursor, photo_id, original_id):
+            del originals[original_id]
+            update_list()
+
+        def capture_archive(cursor, photo_id, archive):
+            self.photo['SourceImageMetadata'] = archive
+
+        app = FastAPI()
+        app.include_router(router)
+        directory = self.patches.enter_context(TemporaryDirectory())
+        self.patches.enter_context(patch.dict('os.environ', {
+            'AWIM_ORIGINAL_IMAGE_DIR': directory, 'AWIM_ADMIN_TOKEN': 'A' * 48,
+        }))
+        self.patches.enter_context(patch.object(DBshoots, 'matching_original_image', side_effect=lambda _, __, digest:
+                                               next((row for row in originals.values() if row['ContentSha256'] == digest), None)))
+        self.patches.enter_context(patch.object(DBshoots, 'original_image', side_effect=lambda _, __, ident: originals.get(ident)))
+        self.patches.enter_context(patch.object(DBshoots, 'insert_original_image', side_effect=store))
+        self.patches.enter_context(patch.object(DBshoots, 'clear_original_image', side_effect=remove))
+        self.patches.enter_context(patch.object(DBshoots, 'get_shoot',
+                                               side_effect=lambda cursor, owner, slug, lock=False: self.shoot if owner == '42' else None))
+        self.archive.side_effect = capture_archive
+        client = TestClient(app, headers={'Authorization': 'Bearer ' + 'A' * 48, 'X-AWIM-Owner': '42'})
+        url = '/v1/shoots/night-sky/photos/9'
+
+        def jpeg_at(capture_time):
+            contents = BytesIO()
+            exif = Image.Exif()
+            exif[0x8769] = {0x9003: capture_time, 0x9011: '-05:00'}
+            Image.new('RGB', (600, 400)).save(contents, format='JPEG', exif=exif)
+            return contents.getvalue()
+
+        jpeg = jpeg_at('2026:12:18 17:12:00')
+        uploaded = client.put(f'{url}/original-image', files={'image': ('original.JPEG', jpeg, 'image/jpeg')})
+        self.assertEqual(uploaded.status_code, 200, uploaded.text)
+        self.assertEqual(uploaded.json()['originalImages'], [{'originalId': 1, 'filename': 'original.JPEG'}])
+        self.assertEqual(uploaded.json()['metadataScan']['captureTime'], '2026-12-18T22:12:00Z')
+        retry = client.put(f'{url}/original-image', files={'image': ('original.JPEG', jpeg, 'image/jpeg')})
+        self.assertEqual(retry.json()['originalImages'], uploaded.json()['originalImages'])
+        second = client.put(f'{url}/original-image', files={
+            'image': ('second.jpg', jpeg_at('2026:12:18 17:13:00'), 'image/jpeg'),
+        })
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(len(second.json()['originalImages']), 2)
+        self.assertEqual(len(list(Path(directory).iterdir())), 2)
+        flat = json.loads(self.photo['SourceImageMetadata'])
+        self.assertEqual(flat['filename'], 'hdr.png')
+        self.assertEqual(flat['originals.1.filename'], 'original.JPEG')
+        self.assertEqual(flat['originals.2.filename'], 'second.jpg')
+        self.assertTrue(all(not isinstance(value, (list, dict)) for value in flat.values()))
+
+        original_url = f'{url}/original-images/1'
+        denied = client.get(original_url, headers={'X-AWIM-Owner': '43'})
+        self.assertEqual(denied.status_code, 404)
+        downloaded = client.get(original_url)
+        self.assertEqual(downloaded.content, jpeg)
+        self.assertIn('attachment;', downloaded.headers['content-disposition'])
+        key = 'originals.1.exif.Exif.Photo.DateTimeOriginal'
+        flat[key] = 'old scan'
+        self.photo['SourceImageMetadata'] = json.dumps(flat)
+        scan = client.post(f'{original_url}/metadata-scan', json={})
+        self.assertEqual(scan.status_code, 200, scan.text)
+        self.assertEqual(json.loads(self.photo['SourceImageMetadata'])[key], 'old scan')
+        scan = client.post(f'{original_url}/metadata-scan', json={'replaceSourceMetadata': True})
+        self.assertEqual(scan.status_code, 200, scan.text)
+        self.assertEqual(json.loads(self.photo['SourceImageMetadata'])[key], '2026:12:18 17:12:00')
+
+        self.shoot['CameraCalibrationID'] = 21
+        exported = BytesIO()
+        Image.new('RGB', (300, 200)).save(exported, format='PNG')
+        exported.seek(0)
+        with patch('shoot_api.camera.astropytools.AzArts_to_RADecs', side_effect=lambda location, moment, grid: grid):
+            tagged = finalize_photo('night-sky', 9, '42', UploadFile(exported, filename='hdr.png'), confirm_match=True, file_id=685)
+        self.assertEqual(tagged['uploadedFilename'], 'hdr.png')
+        self.assertEqual(tagged['awimTag']['awim Capture Moment'], '2026-12-18T22:12:00Z')
+        self.assertTrue(tagged['awimTag']['awim Capture Moment Source'].startswith('Original JPEG'))
+        self.assertEqual(self.cursor.execute.call_args.args[1][1], '2026-12-18 22:12:00')
+
+        removed = client.delete(original_url)
+        self.assertEqual(removed.json()['originalImages'], [{'originalId': 2, 'filename': 'second.jpg'}])
+        flat = json.loads(self.photo['SourceImageMetadata'])
+        self.assertNotIn('originals.1.filename', flat)
+        self.assertEqual(flat['originals.2.filename'], 'second.jpg')
+        self.assertEqual(flat['filename'], 'hdr.png')
+        self.assertEqual(len(list(Path(directory).iterdir())), 1)
 
     def test_finalization_uses_batch_calibration_and_records_it_with_the_tag(self):
         reviewed_time = datetime(2025, 6, 1, 2, tzinfo=timezone.utc)

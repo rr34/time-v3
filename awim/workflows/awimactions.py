@@ -11,7 +11,7 @@ from astropy.time import Time
 from core import camera
 from workflows import XMPtext
 from core import metadata_tools
-from db import DBsqlstatements
+from db import DBshoots, DBsqlstatements
 from core import formatters
 from core import astropytools
 
@@ -109,28 +109,34 @@ def generate_image_tags(group_id: AnyStr) -> None:
         camera_basename, extension = os.path.splitext(os.path.basename(image_path))
         source = metadata_tools.read_source_metadata(image_path)
         archive = metadata_tools.archive_source_metadata(source, os.path.basename(image_path))
-        awim_tag, dev_dict = camera.generate_tag_from_exif_plus_misc(
-            image_path, camera_tag, photo, require_matching_frame=calibration_id is not None,
-            source_metadata=source,
-        )
-        moment_capture = formatters.format_datetime(awim_tag['awim Capture Moment'], 'to string for filename')
-        photo_basename = photo['Basename'] or (
-            photo['SiteName'].replace(' ', '') + '-' + moment_capture + '-' +
-            camera_basename.replace(' ', '').replace('_', '')
-        )
-        output_image = os.path.join(workingpath, photo_basename + extension.lower())
-        output_tag = os.path.join(workingpath, photo_basename + '.json')
+        with DBshoots.transaction() as cursor:
+            cursor.execute("SELECT SourceImageMetadata FROM photos_awim WHERE photo_id = ? FOR UPDATE", (photo['photo_id'],))
+            current = cursor.fetchone()
+            if current is None:
+                raise ValueError(f"Photo {photo['photo_id']} no longer exists.")
+            archive = metadata_tools.replace_source_archive(current['SourceImageMetadata'], archive)
+            awim_tag, dev_dict = camera.generate_tag_from_exif_plus_misc(
+                image_path, camera_tag, photo, require_matching_frame=calibration_id is not None,
+                source_metadata=source, original_metadata=metadata_tools.archived_original_metadata(archive),
+            )
+            moment_capture = formatters.format_datetime(awim_tag['awim Capture Moment'], 'to string for filename')
+            photo_basename = photo['Basename'] or (
+                photo['SiteName'].replace(' ', '') + '-' + moment_capture + '-' +
+                camera_basename.replace(' ', '').replace('_', '')
+            )
+            output_image = os.path.join(workingpath, photo_basename + extension.lower())
+            output_tag = os.path.join(workingpath, photo_basename + '.json')
 
-        with open(output_tag, 'w') as tag_file:
-            json.dump(awim_tag, tag_file, indent=4, sort_keys=True)
-        if os.path.abspath(image_path) != os.path.abspath(output_image):
-            shutil.copy2(image_path, output_image)
+            with open(output_tag, 'w') as tag_file:
+                json.dump(awim_tag, tag_file, indent=4, sort_keys=True)
+            if os.path.abspath(image_path) != os.path.abspath(output_image):
+                shutil.copy2(image_path, output_image)
 
-        dev_dict['Basename'] = photo_basename
-        dev_dict['awimTag'] = json.dumps(awim_tag, indent=4, sort_keys=True)
-        DBsqlstatements.update_scratchpad(
-            awim_tag, dev_dict, os.path.basename(image_path), calibration_id=calibration_id, source_metadata=archive,
-        )
+            dev_dict['Basename'] = photo_basename
+            dev_dict['awimTag'] = json.dumps(awim_tag, indent=4, sort_keys=True)
+            DBsqlstatements.update_scratchpad(
+                awim_tag, dev_dict, os.path.basename(image_path), cursor=cursor, calibration_id=calibration_id, source_metadata=archive,
+            )
 
 
 def lightroom_timelapse_XMP_process():

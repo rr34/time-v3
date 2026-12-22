@@ -9,15 +9,20 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID
 
 import mariadb
+from PIL import Image
 from PIL.Image import DecompressionBombError
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from core import camera, formatters, metadata_tools
+from starlette.background import BackgroundTask
+
+from core import camera, formatters, metadata_tools, original_images
 from core.geography import haversine_m
 from db import DBshoots, DBsqlstatements
 
@@ -285,9 +290,11 @@ def photo_response(row):
     timestamp = row["MomentPhoneRecorded"].replace(tzinfo=timezone.utc)
     reference = json.loads(row["CameraReference"])
     selected_image = reference.pop("selectedImage", None)
+    originals = json.loads(row.get("OriginalImages") or "[]")
     return {
         "photoId": row["photo_id"], "requestId": row["CaptureRequestID"],
         "recordedAtUtc": timestamp, "cameraReference": reference, "selectedImage": selected_image,
+        "originalImages": originals,
         "basename": row["Basename"], "uploadedFilename": row["UploadedFilename"],
         "calibrationId": row["CameraCalibrationID"],
         "measurements": {field: row.get(field) for field in Measurements.model_fields},
@@ -555,13 +562,14 @@ def save_photo_selection(slug, photo_id, owner, payload, *, metadata=None):
             raise HTTPException(409, "Photo has already been finalized")
         if payload is None:
             DBshoots.clear_selected_image(cursor, photo_id)
+            save_metadata_layer(cursor, photo, None)
         else:
             require_available_image(batch_photos(cursor, group_id), photo_id, payload.filename, payload.fileId)
             selection = payload.model_dump()
             previous = json.loads(photo["CameraReference"]).get("selectedImage")
             DBshoots.set_selected_image(cursor, photo_id, selection)
-            if metadata is not None or (photo.get("SourceImageMetadata") is not None and previous != selection):
-                DBshoots.save_source_image_metadata(cursor, photo_id, metadata)
+            if metadata is not None or previous != selection:
+                save_metadata_layer(cursor, photo, metadata)
         return photo_response(DBshoots.photo_for_tagging(cursor, group_id, photo_id))
 
 
@@ -581,6 +589,46 @@ def local_capture_image(image):
         yield path
 
 
+def save_metadata_layer(cursor, photo, archive, *, original_id=None):
+    existing = photo.get("SourceImageMetadata")
+    try:
+        combined = metadata_tools.replace_source_archive(existing, archive, original_id=original_id)
+    except metadata_tools.MetadataLimitError as error:
+        raise HTTPException(422, f"Unable to update the photo metadata: {error}") from None
+    if combined != existing:
+        DBshoots.save_source_image_metadata(cursor, photo["photo_id"], combined)
+    return combined
+
+
+def scan_capture_image(image):
+    with local_capture_image(image) as path:
+        try:
+            return metadata_tools.read_source_metadata(path)
+        except (ValueError, TypeError, OSError) as error:
+            raise HTTPException(422, f"Unable to read image metadata: {error}") from None
+
+
+def capture_metadata_archive(source, selection):
+    try:
+        return metadata_tools.archive_source_metadata(source, selection.filename, selection.fileId)
+    except (ValueError, TypeError) as error:
+        raise HTTPException(422, f"Unable to archive image metadata: {error}") from None
+
+
+def metadata_scan_response(photo, source, *, replaced=False):
+    moment, time_source = metadata_tools.capture_moment_from_metadata({}, tz_offset_hours=photo.get("TZOffset"), source=source)
+    has_utc_offset = bool(moment and "probably not UTC" not in time_source)
+    capture_time = (moment if has_utc_offset else moment.removesuffix("Z")) if moment else None
+    return {
+        **photo_response(photo),
+        "metadataScan": {
+            "captureTime": capture_time,
+            "hasUtcOffset": has_utc_offset,
+            "replacedSourceMetadata": replaced,
+        },
+    }
+
+
 @router.put("/{slug}/photos/{photo_id}/image-file")
 def select_photo_image_file(
     slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
@@ -588,13 +636,142 @@ def select_photo_image_file(
 ):
     filename = image.filename or ""
     image_stem(filename)
+    selection = SelectedImage(filename=filename, fileId=file_id)
+    archive = capture_metadata_archive(scan_capture_image(image), selection)
+    return save_photo_selection(slug, photo_id, owner, selection, metadata=archive)
+
+
+@router.put("/{slug}/photos/{photo_id}/original-image")
+def select_original_image(slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()]):
+    filename = image.filename or ""
+    image_stem(filename)
+    if Path(filename).suffix.lower() not in {".jpg", ".jpeg"}:
+        raise HTTPException(415, "The original photo must be a JPEG")
     with local_capture_image(image) as path:
         try:
+            with Image.open(path, formats=["JPEG"]) as jpeg:
+                jpeg.verify()
             source = metadata_tools.read_source_metadata(path)
-            archive = metadata_tools.archive_source_metadata(source, filename, file_id)
+            digest = original_images.content_sha256(path)
+        except (ValueError, TypeError, OSError, DecompressionBombError) as error:
+            raise HTTPException(422, f"Unable to read the original JPEG: {error}") from None
+        with DBshoots.transaction() as cursor:
+            group_id = require_shoot(cursor, owner, slug, lock=True)["GroupID"]
+            photo = require_recorded_photo(cursor, group_id, photo_id)
+            previous = DBshoots.matching_original_image(cursor, photo_id, digest)
+            filename = previous["Filename"] if previous else filename
+            try:
+                archive = metadata_tools.archive_source_metadata(source, filename)
+            except (ValueError, TypeError) as error:
+                raise HTTPException(422, f"Unable to archive image metadata: {error}") from None
+            new_key = None
+            try:
+                if not previous or not original_images.storage_path(previous["StorageKey"]).is_file():
+                    new_key = original_images.store(path)
+            except (ValueError, OSError):
+                raise HTTPException(503, "AWIM original JPEG storage is unavailable") from None
+            try:
+                if previous:
+                    original_id = previous["original_id"]
+                    if new_key:
+                        DBshoots.set_original_storage_key(cursor, photo_id, original_id, new_key)
+                else:
+                    original_id = DBshoots.insert_original_image(cursor, photo_id, filename, new_key, digest)
+                save_metadata_layer(cursor, photo, archive, original_id=original_id)
+                return metadata_scan_response(require_recorded_photo(cursor, group_id, photo_id), source)
+            except Exception:
+                if new_key:
+                    original_images.remove(new_key)
+                raise
+
+
+@router.get("/{slug}/photos/{photo_id}/original-images/{original_id}")
+def download_original_image(slug: Slug, photo_id: int, original_id: int, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        group_id = require_shoot(cursor, owner, slug, lock=True)["GroupID"]
+        require_recorded_photo(cursor, group_id, photo_id)
+        original = require_original_image(cursor, photo_id, original_id)
+        try:
+            stream = original_images.storage_path(original["StorageKey"]).open("rb")
+        except (ValueError, OSError):
+            raise HTTPException(503, "AWIM original JPEG storage is unavailable") from None
+    return StreamingResponse(
+        iter(lambda: stream.read(1024 * 1024), b""), media_type="image/jpeg", background=BackgroundTask(stream.close),
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(original['Filename'], safe='')}",
+                 "Content-Length": str(os.fstat(stream.fileno()).st_size), "Cache-Control": "private, no-store"},
+    )
+
+
+@router.delete("/{slug}/photos/{photo_id}/original-images/{original_id}")
+def clear_original_image(slug: Slug, photo_id: int, original_id: int, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        group_id = require_shoot(cursor, owner, slug, lock=True)["GroupID"]
+        photo = require_recorded_photo(cursor, group_id, photo_id)
+        original = DBshoots.original_image(cursor, photo_id, original_id)
+        if original:
+            DBshoots.clear_original_image(cursor, photo_id, original_id)
+            save_metadata_layer(cursor, photo, None, original_id=original_id)
+        result = photo_response(require_recorded_photo(cursor, group_id, photo_id))
+    if original:
+        original_images.remove(original["StorageKey"])
+    return result
+
+
+def require_original_image(cursor, photo_id, original_id):
+    original = DBshoots.original_image(cursor, photo_id, original_id)
+    if original is None:
+        raise HTTPException(404, "No original JPEG is attached")
+    return original
+
+
+class OriginalMetadataScan(BaseModel):
+    replaceSourceMetadata: bool = False
+
+
+@router.post("/{slug}/photos/{photo_id}/original-images/{original_id}/metadata-scan")
+def rescan_original_metadata(slug: Slug, photo_id: int, original_id: int, owner: Owner, payload: OriginalMetadataScan):
+    with DBshoots.transaction() as cursor:
+        group_id = require_shoot(cursor, owner, slug, lock=True)["GroupID"]
+        photo = require_recorded_photo(cursor, group_id, photo_id)
+        original = require_original_image(cursor, photo_id, original_id)
+        try:
+            source = metadata_tools.read_source_metadata(original_images.storage_path(original["StorageKey"]))
+            archive = metadata_tools.archive_source_metadata(source, original["Filename"])
         except (ValueError, TypeError, OSError) as error:
-            raise HTTPException(422, f"Unable to read image metadata: {error}") from None
-    return save_photo_selection(slug, photo_id, owner, SelectedImage(filename=filename, fileId=file_id), metadata=archive)
+            raise HTTPException(422, f"Unable to re-scan the original JPEG: {error}") from None
+        if payload.replaceSourceMetadata or not metadata_tools.source_archive_has_image(
+            photo.get("SourceImageMetadata"), original_id=original_id,
+        ):
+            save_metadata_layer(cursor, photo, archive, original_id=original_id)
+        return metadata_scan_response(photo, source, replaced=payload.replaceSourceMetadata)
+
+
+def require_recorded_photo(cursor, group_id, photo_id):
+    photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
+    if photo is None or not photo["CaptureRequestID"]:
+        raise HTTPException(404, "Captured photo not found")
+    return photo
+
+
+@router.post("/{slug}/photos/{photo_id}/metadata-scan")
+def rescan_photo_metadata(
+    slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
+    file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+    replace_source_metadata: Annotated[bool, Form()] = False,
+):
+    filename = image.filename or ""
+    image_stem(filename)
+    selection = SelectedImage(filename=filename, fileId=file_id)
+    source = scan_capture_image(image)
+    archive = capture_metadata_archive(source, selection)
+    with DBshoots.transaction() as cursor:
+        group_id = require_shoot(cursor, owner, slug, lock=True)["GroupID"]
+        photo = require_recorded_photo(cursor, group_id, photo_id)
+        if json.loads(photo["CameraReference"]).get("selectedImage") != selection.model_dump():
+            raise HTTPException(409, "The attachment changed. Reopen the capture and scan again.")
+        if replace_source_metadata or not metadata_tools.source_archive_has_image(photo.get("SourceImageMetadata")):
+            save_metadata_layer(cursor, photo, archive)
+        return metadata_scan_response(photo, source, replaced=replace_source_metadata)
 
 
 def require_batch_calibration(cursor, shoot, owner, calibration_id):
@@ -677,8 +854,7 @@ def finalize_photo(
                 archive = metadata_tools.archive_source_metadata(source, filename, file_id)
             except (ValueError, TypeError, OSError) as error:
                 raise HTTPException(422, f"Unable to read image metadata: {error}") from None
-            if photo.get("SourceImageMetadata") != archive:
-                DBshoots.save_source_image_metadata(cursor, photo_id, archive)
+            combined_archive = save_metadata_layer(cursor, photo, archive)
             reviewed_time = camera_capture_utc.astimezone(timezone.utc).isoformat(timespec="seconds").replace(
                 "+00:00", "Z") if camera_capture_utc else None
             try:
@@ -687,6 +863,7 @@ def finalize_photo(
                 tag, derived = camera.generate_tag_from_exif_plus_misc(
                     str(path), json.loads(saved["awimTag"]), photo, reviewed_time, require_capture_utc=True,
                     require_matching_frame=True, source_metadata=source,
+                    original_metadata=metadata_tools.archived_original_metadata(combined_archive),
                 )
                 capture = formatters.format_datetime(tag["awim Capture Moment"], "to string for filename")
                 basename = photo["SiteName"].replace(" ", "") + "-" + capture + "-" + stem.replace(" ", "").replace("_", "")

@@ -588,7 +588,7 @@ def preview_photo_angles(image_path, calibration, photo):
 	}
 
 
-def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False, require_matching_frame=False, source_metadata=None):
+def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False, require_matching_frame=False, source_metadata=None, original_metadata=()):
 	# AWIMtag_dictionary['Location'] = [40.298648, -83.055772] # Time v3 Technology shop default for now.
 	# tz = 'US/Eastern'
 	if source_metadata is None:
@@ -614,9 +614,20 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 	AWIMtag_dictionary['awim Location AGL Description'] = photoshoot_dictionary['PhotoAGLDescription']
 
 	if capture_moment is None:
-		datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(
-			metadata_dict, tz_offset_hours=photoshoot_dictionary.get('TZOffset'), source=source_metadata,
-		)
+		tz_offset = photoshoot_dictionary.get('TZOffset')
+		datetime_str, datetime_source = False, False
+		for original in original_metadata:
+			moment, source = metadata_tools.capture_moment_from_metadata({}, tz_offset_hours=tz_offset, source=original)
+			if moment:
+				datetime_str, datetime_source = moment, f'Original JPEG {source}'
+				if 'probably not UTC' not in source:
+					break
+		if not datetime_str or (require_capture_utc and 'probably not UTC' in datetime_source):
+			finished_time, finished_source = metadata_tools.capture_moment_from_metadata(
+				metadata_dict, tz_offset_hours=tz_offset, source=source_metadata,
+			)
+			if finished_time:
+				datetime_str, datetime_source = finished_time, finished_source
 		if not datetime_str:
 			raise ValueError('The image has no capture timestamp. Supply the reviewed camera capture time.')
 		if require_capture_utc and 'probably not UTC' in datetime_source:

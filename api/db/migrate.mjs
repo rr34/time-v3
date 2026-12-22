@@ -459,6 +459,25 @@ async function verifyPhotos(connection, version) {
       throw new Error("Expected a nullable LONGTEXT photos_awim.SourceImageMetadata.");
     }
   }
+  if (version >= 11) {
+    const [fields] = await connection.query(`
+      SELECT c.COLUMN_NAME AS name, c.COLUMN_TYPE AS type, c.COLUMN_KEY AS columnKey,
+             k.REFERENCED_TABLE_NAME AS referencedTable, k.REFERENCED_COLUMN_NAME AS referencedColumn
+      FROM information_schema.COLUMNS c
+      LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+        ON k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME
+        AND k.REFERENCED_TABLE_SCHEMA = c.TABLE_SCHEMA
+      WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = 'photo_original_images'
+    `);
+    const original = new Map(fields.map(field => [field.name, field]));
+    const id = original.get("PhotoID");
+    if (original.get("original_id")?.columnKey !== "PRI" || id?.referencedTable !== "photos_awim"
+      || id.referencedColumn !== "photo_id" || original.get("Filename")?.type !== "varchar(255)"
+      || original.get("StorageKey")?.type !== "varchar(80)" || original.get("ContentSha256")?.type !== "char(64)"
+      || original.has("SourceImageMetadata")) {
+      throw new Error("Expected photo_original_images to store JPEG file links.");
+    }
+  }
   if (version >= 4) {
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
     await verifyCameraReferences(connection, false);

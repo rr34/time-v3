@@ -2,6 +2,21 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0011: photo-original-images
+-- Back up awim before applying. Replay is safe.
+CREATE TABLE IF NOT EXISTS photo_original_images (
+  original_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  PhotoID INT NOT NULL,
+  Filename VARCHAR(255) NOT NULL,
+  StorageKey VARCHAR(80) CHARACTER SET ascii NOT NULL,
+  ContentSha256 CHAR(64) CHARACTER SET ascii NOT NULL,
+  PRIMARY KEY (original_id),
+  UNIQUE KEY photo_original_images_photo_sha256 (PhotoID, ContentSha256),
+  CONSTRAINT photo_original_images_photo_fk
+    FOREIGN KEY (PhotoID) REFERENCES photos_awim (photo_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- end migration 0011
+
 -- migration 0010: photo-source-image-metadata
 -- Back up awim and pause photo writers while this ALTER takes a metadata lock.
 -- Replay is safe. Existing photos remain NULL until their source image is read.

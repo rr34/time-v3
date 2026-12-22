@@ -106,6 +106,32 @@ the measurement fields directly and edits an unfinished record. The public `/ope
 
 ## Upload and review
 
+The **clock transparency** is the image AWIM previews and finalizes. Attach
+one or more full-resolution original JPEGs for the same photo. AWIM stores
+the JPEGs unchanged in its own persistent media directory and records their
+file links in `awim.photo_original_images`. The transparency and all originals
+share one flat `photos_awim.SourceImageMetadata` archive on that photo row.
+Transparency fields use their existing keys, and original fields use keys such
+as `originals.12.exif.Exif.Photo.DateTimeOriginal`.
+
+Apply Time v3 migration `0011` before restarting AWIM. Set
+`AWIM_ORIGINAL_IMAGE_DIR` in `awim/.env` to an absolute directory on the
+persistent volume of your choice. Create it with mode `0700`, owned by the
+`awim.service` user. Include the directory in the AWIM media backup alongside
+the database. Original downloads require the authenticated AWIM owner.
+
+On `/v1/shoots/{slug}/photos/{photoId}`, use multipart `PUT /original-image`
+with an `image` part (`.jpg` or `.jpeg`, up to 100 MiB) to attach and
+scan an original. Uploads of the same bytes to the same photo reuse the link.
+Use GET or DELETE on `/original-images/{originalId}` to download or remove a
+JPEG. POST JSON to `/original-images/{originalId}/metadata-scan` to re-scan it.
+POST multipart `image` and `file_id` to `/metadata-scan` to re-scan the
+transparency. Set `replaceSourceMetadata` (JSON) or
+`replace_source_metadata` (multipart) to refresh that file's fields in the
+shared archive. Finalization uses a reviewed time when supplied, then the
+first original with a usable timestamp in attachment order, then the
+transparency's time.
+
 1. Keep the finished HDR image in Agent's upload storage and retain its
    original filename. For a filename suggestion, POST `{"filename":"_NL16381-HDR.png"}` to
    `/v1/shoots/{slug}/match`. AWIM parses the batch format and checks the

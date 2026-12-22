@@ -53,13 +53,20 @@ AND JSON_CONTAINS_PATH(p.CameraReference, 'one', '$.filenameFormat') = 0
 """, (json.dumps(filename_format, ensure_ascii=False), group_id))
 
 
+ORIGINAL_IMAGES_SELECT = """
+(SELECT JSON_ARRAYAGG(JSON_OBJECT('originalId', oi.original_id, 'filename', oi.Filename) ORDER BY oi.original_id)
+ FROM photo_original_images oi WHERE oi.PhotoID = p.photo_id) AS OriginalImages
+"""
+
+
 def photos(cursor, group_id, measurement_fields):
     # Keep the source image archive out of batch reads. Measurement names
     # come from the server-owned Measurements model.
     measurements = ", ".join(f"p.`{field}`" for field in measurement_fields)
     cursor.execute(f"""
 SELECT p.photo_id, p.CaptureRequestID, p.MomentPhoneRecorded, p.CameraReference, p.Basename,
-       p.UploadedFilename, p.CameraCalibrationID, p.LocationID, p.DistanceFromCenter, {measurements}
+       p.UploadedFilename, p.CameraCalibrationID, p.LocationID, p.DistanceFromCenter,
+       {ORIGINAL_IMAGES_SELECT}, {measurements}
 FROM photos_groups_join pg
 JOIN photos_awim p ON p.photo_id = pg.PhotoID
 WHERE pg.GroupID = ? AND p.CaptureRequestID IS NOT NULL ORDER BY p.photo_id
@@ -82,8 +89,8 @@ VALUES ({placeholders})
 
 
 def photo_for_tagging(cursor, group_id, photo_id):
-    cursor.execute("""
-SELECT p.* FROM photos_awim p
+    cursor.execute(f"""
+SELECT p.*, {ORIGINAL_IMAGES_SELECT} FROM photos_awim p
 JOIN photos_groups_join pg ON pg.PhotoID = p.photo_id
 WHERE pg.GroupID = ? AND p.photo_id = ?
 FOR UPDATE
@@ -143,10 +150,36 @@ WHERE photo_id = ?
 def clear_selected_image(cursor, photo_id):
     cursor.execute("""
 UPDATE photos_awim
-SET CameraReference = JSON_COMPACT(JSON_REMOVE(CameraReference, '$.selectedImage')),
-    SourceImageMetadata = NULL
+SET CameraReference = JSON_COMPACT(JSON_REMOVE(CameraReference, '$.selectedImage'))
 WHERE photo_id = ?
 """, (photo_id,))
+
+
+def original_image(cursor, photo_id, original_id):
+    cursor.execute("SELECT * FROM photo_original_images WHERE PhotoID = ? AND original_id = ?", (photo_id, original_id))
+    return cursor.fetchone()
+
+
+def matching_original_image(cursor, photo_id, digest):
+    cursor.execute("SELECT * FROM photo_original_images WHERE PhotoID = ? AND ContentSha256 = ?", (photo_id, digest))
+    return cursor.fetchone()
+
+
+def insert_original_image(cursor, photo_id, filename, storage_key, digest):
+    cursor.execute("""
+INSERT INTO photo_original_images (PhotoID, Filename, StorageKey, ContentSha256)
+VALUES (?, ?, ?, ?)
+""", (photo_id, filename, storage_key, digest))
+    return cursor.lastrowid
+
+
+def set_original_storage_key(cursor, photo_id, original_id, storage_key):
+    cursor.execute("UPDATE photo_original_images SET StorageKey = ? WHERE PhotoID = ? AND original_id = ?",
+                   (storage_key, photo_id, original_id))
+
+
+def clear_original_image(cursor, photo_id, original_id):
+    cursor.execute("DELETE FROM photo_original_images WHERE PhotoID = ? AND original_id = ?", (photo_id, original_id))
 
 
 def save_source_image_metadata(cursor, photo_id, metadata):
