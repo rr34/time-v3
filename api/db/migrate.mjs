@@ -480,6 +480,16 @@ async function verifyPhotos(connection, version) {
     }
   }
   if (version >= 4) {
+    if (version >= 13) {
+      const [fields] = await connection.query(`
+        SELECT COLUMN_NAME name, IS_NULLABLE nullable FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'camera_calibrations'
+          AND COLUMN_NAME IN ('AgentFileID', 'ImageStorage')
+      `);
+      if (fields.length !== 2 || fields.some(field => field.nullable !== "YES")) {
+        throw new Error("Expected nullable AWIM calibration storage and legacy file links.");
+      }
+    }
     if (columns.has("CamFilenames")) throw new Error("Legacy CamFilenames is still present.");
     await verifyCameraReferences(connection, false);
     return columns;

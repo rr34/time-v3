@@ -134,42 +134,28 @@ shared archive. Finalization uses a reviewed time when supplied, then the
 first original with a usable timestamp in attachment order, then the
 transparency's time.
 
-1. Keep the finished HDR image in Agent's upload storage and retain its
-   original filename. For a filename suggestion, POST `{"filename":"_NL16381-HDR.png"}` to
-   `/v1/shoots/{slug}/match`. AWIM parses the batch format and checks the
-   frame range. Responses include `matched`, `ambiguous`, or `unmatched`
-   and the candidate records. Route ambiguous and unmatched results to review.
-2. When the user confirms an image, PUT `{"fileId":684,"filename":"_NL16381-HDR.png"}`
-   to `/v1/shoots/{slug}/photos/{photoId}/image`. This saves `selectedImage` on
-   the photo independently of the filename suggestion and calibration.
-   Agent sends the original file to `PUT /v1/shoots/{slug}/photos/{photoId}/image-file`
-   as multipart `image` and `file_id`. AWIM saves the selection and the flat
-   `photos_awim.SourceImageMetadata` archive together. Use DELETE on
-   that route to remove the selection while keeping the file in Agent.
-3. Save a camera calibration for the batch and POST multipart form data to
-   `/v1/shoots/{slug}/photos/{photoId}/finalize`. Send the stored file as
-   `image` and include its `file_id` when the photo has a saved image selection.
-   For older captures without a saved selection, send `confirm_match=true`
-   after manual review if AWIM cannot match that photo uniquely. If the image lacks a usable camera timestamp,
-   send the reviewed camera capture time as `camera_capture_utc`. Local camera
-   timestamps without an embedded offset use the saved `TZOffset` before AWIM
-   subtracts `CamTimeError`. The phone timestamp stays separate. Tagging
-   searches EXIF, XMP, IPTC, and PNG text for fields identified as original
-   capture or photo creation time. It also recognizes EXIF GPS date and time.
-   File modification and export timestamps are retained as metadata.
-4. AWIM loads the batch's saved calibration from the database and checks
-   that the finished image matches its frame. Clients may send the batch's
-   `calibration_id` to guard against concurrent changes. AWIM saves the photo's
-   tag and calibration ID together and returns `photoId`, `basename`,
-   `awimTag`, `calibrationId`, and `uploadedFilename`. It saves the full original filename
-   in `UploadedFilename`, even when a manually confirmed upload has a different
-   stem from the planned candidates.
-   Finalization accepts PNG and JPEG up to 100 MiB and uses the image as
-   supplied. It does not publish to a public clock or keep a copy of the image.
+1. Attach a finished PNG to the recorded capture with multipart
+   `PUT /v1/shoots/{slug}/photos/{photoId}/transparency`. AWIM archives its
+   metadata and stores the bytes in the clock bucket under `transparencies/`.
+   Use GET on that path to preview the saved image.
+2. Save a camera calibration for the batch and POST JSON to
+   `/v1/shoots/{slug}/photos/{photoId}/transparency-finalize`. Include the
+   expected `calibrationId` and, when needed, `cameraCaptureUtc` with a UTC
+   offset. AWIM reads the stored PNG, generates the tag, and verifies the
+   immutable `clock/<photo_id>/<sha256>.png` object before linking it to the
+   photo. The existing clock and tag memberships determine where it appears.
+3. Use **Move batch transparencies from Agent to AWIM** in Agent to transfer
+   previously attached files. Finalized photos get their clock image links
+   during transfer. Agent removes the old R2 object only after AWIM verifies
+   the new image and the photo's link and confirms no other AWIM record needs
+   the Agent file. Failed transfers can be retried. A saved legacy calibration
+   has an equivalent transfer button in the calibration editor.
+4. Apply migration `0013` before deploying the new Agent and AWIM code. AWIM
+   stores saved calibration JPEGs under `calibrations/` in the same bucket.
 
-To inspect azimuth and artifae before finalizing, POST multipart
-`image`, `file_id`, and `calibration_id` to
-`/v1/shoots/{slug}/photos/{photoId}/preview-angles` after saving the image and
+To inspect azimuth and artifae before finalizing, POST JSON with the
+`calibrationId` to `/v1/shoots/{slug}/photos/{photoId}/transparency-angles`
+after saving the image and
 batch calibration. The preview uses the saved measurements and the same lens
 and azimuth/artifae calculations as finalization. It returns `center` as
 `[azimuth, artifae]` and a 7×7 `grid` of `{x, y, azArt}` samples. Image

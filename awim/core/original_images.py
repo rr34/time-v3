@@ -135,3 +135,69 @@ def remove(original):
         client.delete_object(**object_parameters(original))
     except STORAGE_ERRORS:
         logger.exception("Could not remove unlinked original JPEG %s", original.get("StorageKey"))
+
+
+def asset_parameters(asset):
+    bucket, key = asset["bucket"], asset["storageKey"]
+    if not bucket or not re.fullmatch(r"(?:transparencies|calibrations|clock)/[1-9][0-9]*/[0-9a-f]{64}\.(?:png|jpg)", key):
+        raise ValueError("Invalid AWIM media link.")
+    return {"Bucket": bucket, "Key": key}
+
+
+def verify_asset(asset):
+    _, client = clock_r2()
+    head = client.head_object(**asset_parameters(asset))
+    if (head["ContentLength"] != asset["byteSize"] or head["ContentType"] != asset["contentType"]
+            or head.get("Metadata", {}).get("sha256") != asset["sha256"]):
+        raise ValueError("R2 did not verify the AWIM image.")
+    return head
+
+
+def store_asset(path, prefix, owner_id, content_type, *, dimensions=None):
+    bucket, client = clock_r2()
+    digest, checksum = content_hashes(path)
+    extension = "png" if content_type == "image/png" else "jpg"
+    asset = {"bucket": bucket, "storageKey": f"{prefix}/{owner_id}/{digest}.{extension}",
+             "byteSize": path.stat().st_size, "sha256": digest, "contentType": content_type}
+    metadata = {"sha256": digest}
+    if dimensions:
+        metadata.update(width=str(dimensions[0]), height=str(dimensions[1]))
+    try:
+        with path.open("rb") as stream:
+            client.put_object(
+                **asset_parameters(asset), IfNoneMatch="*", Body=stream, ContentLength=asset["byteSize"],
+                ContentMD5=checksum, ContentType=content_type, CacheControl="private, no-store", Metadata=metadata,
+            )
+    except ClientError as error:
+        if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") != 412:
+            raise
+    verify_asset(asset)
+    return asset
+
+
+def link_clock_asset(asset, photo_id):
+    _, client = clock_r2()
+    source = verify_asset(asset)
+    clock = {**asset, "storageKey": f"clock/{photo_id}/{asset['sha256']}.png"}
+    try:
+        verify_asset(clock)
+    except ClientError as error:
+        if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") != 404:
+            raise
+        client.copy_object(
+            **asset_parameters(clock), CopySource=asset_parameters(asset), CopySourceIfMatch=source["ETag"],
+            MetadataDirective="REPLACE", Metadata=source["Metadata"], ContentType="image/png",
+            CacheControl="public, max-age=31536000, immutable",
+        )
+        verify_asset(clock)
+    return clock["storageKey"]
+
+
+def open_asset(asset):
+    _, client = clock_r2()
+    remote = client.get_object(**asset_parameters(asset))
+    size = remote["ContentLength"]
+    if not 0 < size <= MAX_IMAGE_BYTES:
+        remote["Body"].close()
+        raise ValueError("Invalid AWIM image size.")
+    return remote["Body"], size

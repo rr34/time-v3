@@ -1,5 +1,5 @@
 """Authenticated AWIM capture and review for the Time V3 Agent backend."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from hmac import compare_digest
@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from shutil import copyfileobj
 import re
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
@@ -86,6 +87,8 @@ def saved_calibration(owner: Owner, calibration_id: CalibrationId):
     return {
         "calibrationId": calibration_id,
         "fileId": saved["AgentFileID"],
+        "storedInAwim": bool(saved["ImageStorage"]),
+        "transferFileId": (json.loads(saved["ImageStorage"]).get("transferFileId") if saved["ImageStorage"] else None),
         "filename": saved["ImageFilename"],
         "measurements": {
             **json.loads(saved["Points"]),
@@ -103,7 +106,7 @@ def saved_calibration(owner: Owner, calibration_id: CalibrationId):
 @calibrations_router.post("/fit")
 def preview_calibration(
     owner: Owner, image: Annotated[UploadFile, File()], measurements: Annotated[str, Form()],
-    file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+    file_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
 ):
     return _fit_calibration(camera_calibration_owner(owner), image, measurements, file_id)
 
@@ -111,7 +114,7 @@ def preview_calibration(
 @calibrations_router.put("/{save_request_id}")
 def save_calibration(
     owner: Owner, save_request_id: UUID, image: Annotated[UploadFile, File()],
-    measurements: Annotated[str, Form()], file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+    measurements: Annotated[str, Form()], file_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
 ):
     return _fit_calibration(camera_calibration_owner(owner), image, measurements, file_id, save_request_id)
 
@@ -143,6 +146,12 @@ def _fit_calibration(owner_id, image, measurements, file_id, save_request_id=Non
             serialized_tag = json.dumps(tag, allow_nan=False)
         except (ValueError, OSError, ArithmeticError, RuntimeError, DecompressionBombError) as error:
             raise HTTPException(422, f"Unable to calibrate image: {error}") from None
+        asset = None
+        if save_request_id is not None and file_id is None:
+            try:
+                asset = original_images.store_asset(path, "calibrations", owner_id, "image/jpeg")
+            except original_images.STORAGE_ERRORS as error:
+                raise media_storage_error("save calibration image", error) from None
 
     calibration_id = None
     if save_request_id is not None:
@@ -154,8 +163,9 @@ def _fit_calibration(owner_id, image, measurements, file_id, save_request_id=Non
         with DBshoots.transaction() as cursor:
             saved = DBsqlstatements.save_camera_calibration(
                 cursor, owner_id, request_id, file_id, filename, inputs, points, serialized_tag,
+                json.dumps(asset) if asset else None,
             )
-            if (saved is None or saved["AgentFileID"] != file_id or saved["Points"] != points
+            if (saved is None or saved["AgentFileID"] != file_id or json.loads(saved["ImageStorage"] or "null") != asset or saved["Points"] != points
                 or saved["CameraName"] != inputs.cameraName or saved["LensName"] != inputs.lensName
                 or saved["ImageFilename"] != filename or saved["FocalLengthMm"] != inputs.focalLengthMm
                 or saved["DistanceCm"] != inputs.distanceCm or saved["Quadrant"] != inputs.quadrant
@@ -164,6 +174,78 @@ def _fit_calibration(owner_id, image, measurements, file_id, save_request_id=Non
             calibration_id = saved["calibration_id"]
             tag = json.loads(saved["awimTag"])
     return {"calibrationId": calibration_id, "awimTag": tag, "projectedPoints": projected_points}
+
+
+@calibrations_router.get("/{calibration_id}/image")
+def calibration_image(owner: Owner, calibration_id: CalibrationId):
+    with DBshoots.transaction() as cursor:
+        saved = DBsqlstatements.get_camera_calibration(cursor, camera_calibration_owner(owner), calibration_id)
+        if not saved or not saved["ImageStorage"]:
+            raise HTTPException(404, "No AWIM calibration image is attached.")
+        return asset_response(json.loads(saved["ImageStorage"]))
+
+
+def calibration_transfer_record(cursor, owner, calibration_id):
+    cursor.execute("""
+SELECT AgentFileID, ImageFilename, ImageStorage FROM camera_calibrations
+WHERE OwnerPersonID = ? AND calibration_id = ? FOR UPDATE
+""", (camera_calibration_owner(owner), calibration_id))
+    saved = cursor.fetchone()
+    if not saved:
+        raise HTTPException(404, "Calibration not found.")
+    return saved
+
+
+@calibrations_router.put("/{calibration_id}/image-transfer")
+def transfer_calibration_image(
+    owner: Owner, calibration_id: CalibrationId, image: Annotated[UploadFile, File()],
+    file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+):
+    filename = image.filename or ""
+    image_stem(filename)
+    with DBshoots.transaction() as cursor:
+        saved = calibration_transfer_record(cursor, owner, calibration_id)
+        if saved["AgentFileID"] != file_id or saved["ImageFilename"] != filename or saved["ImageStorage"]:
+            raise HTTPException(409, "The calibration image changed. Reopen the calibration.")
+        with local_capture_image(image) as path:
+            try:
+                with Image.open(path, formats=["JPEG"]) as jpeg:
+                    jpeg.verify()
+                asset = original_images.store_asset(path, "calibrations", camera_calibration_owner(owner), "image/jpeg")
+            except original_images.STORAGE_ERRORS + (DecompressionBombError,) as error:
+                raise media_storage_error("transfer calibration image", error) from None
+        asset["transferFileId"] = file_id
+        cursor.execute("UPDATE camera_calibrations SET ImageStorage = ?, AgentFileID = NULL WHERE calibration_id = ?",
+                       (json.dumps(asset), calibration_id))
+    return saved_calibration(owner, calibration_id)
+
+
+@calibrations_router.get("/{calibration_id}/image-transfer")
+def verify_calibration_transfer(owner: Owner, calibration_id: CalibrationId):
+    with DBshoots.transaction() as cursor:
+        saved = calibration_transfer_record(cursor, owner, calibration_id)
+        asset = json.loads(saved["ImageStorage"] or "{}")
+        file_id = asset.get("transferFileId")
+        if not file_id:
+            raise HTTPException(404, "No verified calibration transfer is pending.")
+        try:
+            original_images.verify_asset(asset)
+        except original_images.STORAGE_ERRORS as error:
+            raise media_storage_error("verify calibration transfer", error) from None
+        return {"fileId": file_id, "sha256": asset["sha256"], "byteSize": asset["byteSize"],
+                "canRemove": not DBshoots.agent_file_in_use(cursor, file_id)}
+
+
+@calibrations_router.delete("/{calibration_id}/image-transfer")
+def complete_calibration_transfer(owner: Owner, calibration_id: CalibrationId):
+    with DBshoots.transaction() as cursor:
+        saved = calibration_transfer_record(cursor, owner, calibration_id)
+        asset = json.loads(saved["ImageStorage"] or "{}")
+        if "transferFileId" in asset:
+            asset.pop("transferFileId")
+            cursor.execute("UPDATE camera_calibrations SET ImageStorage = ? WHERE calibration_id = ?",
+                           (json.dumps(asset), calibration_id))
+    return saved_calibration(owner, calibration_id)
 
 
 class CaptureModel(BaseModel):
@@ -537,9 +619,200 @@ def require_available_image(rows, photo_id, filename, file_id):
             continue
         selected = json.loads(row["CameraReference"]).get("selectedImage")
         if row["UploadedFilename"] == filename or (selected and (
-            selected["filename"] == filename or selected["fileId"] == file_id
+            selected["filename"] == filename or (file_id is not None and selected.get("fileId") == file_id)
         )):
             raise HTTPException(409, "Image already assigned to another photo in this batch")
+
+
+def stored_transparency(photo):
+    selection = json.loads(photo["CameraReference"]).get("selectedImage") or {}
+    return selection if selection.get("storageKey") else None
+
+
+def photo_from_shoot(cursor, slug, owner, photo_id):
+    group_id = require_shoot(cursor, owner, slug, lock=True)["GroupID"]
+    return require_recorded_photo(cursor, group_id, photo_id)
+
+
+def verify_clock_frame(tag, dimensions):
+    width, height = dimensions
+    ref_width, ref_height = tag["awim Ref Image Size in Pixels"]
+    if abs(width * ref_height - height * ref_width) > max(width, height, ref_width, ref_height):
+        raise HTTPException(422, "The transparency must match the calibrated frame.")
+
+
+def clock_image_for_asset(photo, asset):
+    expected = f"clock/{photo['photo_id']}/{asset['sha256']}.png"
+    if photo.get("ClockImageObjectKey") not in (None, expected):
+        raise HTTPException(409, "This photo already has a different clock image.")
+    try:
+        return original_images.link_clock_asset(asset, photo["photo_id"])
+    except original_images.STORAGE_ERRORS as error:
+        raise media_storage_error("link clock transparency", error) from None
+
+
+@router.put("/{slug}/photos/{photo_id}/transparency")
+def attach_transparency(
+    slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
+    file_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
+    transfer: Annotated[bool, Form()] = False,
+):
+    filename = image.filename or ""
+    image_stem(filename)
+    if Path(filename).suffix.lower() != ".png":
+        raise HTTPException(415, "Choose a PNG clock transparency.")
+    with local_capture_image(image) as path:
+        try:
+            with Image.open(path, formats=["PNG"]) as png:
+                dimensions = png.size
+                png.verify()
+            width, height = dimensions
+            if width > 12000 or height > 12000 or width * height > 100_000_000:
+                raise ValueError("PNG exceeds the clock image size limits.")
+            source = metadata_tools.read_source_metadata(path)
+            archive = metadata_tools.archive_source_metadata(source, filename)
+        except (ValueError, TypeError, OSError, DecompressionBombError) as error:
+            raise HTTPException(422, f"Unable to read the clock transparency: {error}") from None
+        with DBshoots.transaction() as cursor:
+            group_id = require_shoot(cursor, owner, slug, lock=True)["GroupID"]
+            photo = require_recorded_photo(cursor, group_id, photo_id)
+            current = json.loads(photo["CameraReference"]).get("selectedImage") or {}
+            if current.get("transferFileId") is not None:
+                raise HTTPException(409, "Finish transferring the previous Agent file first.")
+            if transfer and (file_id is None or current.get("fileId") != file_id or current.get("filename") != filename):
+                raise HTTPException(409, "The attached Agent file changed. Reload the capture.")
+            if photo["Basename"] and (not transfer or photo["UploadedFilename"] != filename):
+                raise HTTPException(409, "The finalized photo requires its existing transparency.")
+            require_available_image(batch_photos(cursor, group_id), photo_id, filename, file_id)
+            if photo["Basename"]:
+                verify_clock_frame(json.loads(photo["awimTag"]), dimensions)
+            save_metadata_layer(cursor, photo, archive)
+            try:
+                asset = original_images.store_asset(path, "transparencies", photo_id, "image/png", dimensions=dimensions)
+            except original_images.STORAGE_ERRORS as error:
+                raise media_storage_error("store clock transparency", error) from None
+            asset["filename"] = filename
+            if transfer:
+                asset["transferFileId"] = file_id
+            if photo["Basename"]:
+                DBshoots.set_clock_image(cursor, photo_id, clock_image_for_asset(photo, asset))
+            DBshoots.set_selected_image(cursor, photo_id, asset)
+            return photo_response(require_recorded_photo(cursor, group_id, photo_id))
+
+
+@router.get("/{slug}/photos/{photo_id}/transparency")
+def download_transparency(slug: Slug, photo_id: int, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        asset = stored_transparency(photo_from_shoot(cursor, slug, owner, photo_id))
+        if not asset:
+            raise HTTPException(404, "No AWIM transparency is attached.")
+        return asset_response(asset)
+
+
+def asset_response(asset):
+    try:
+        stream, size = original_images.open_asset(asset)
+    except original_images.STORAGE_ERRORS as error:
+        raise media_storage_error("read image", error) from None
+    return StreamingResponse(
+        iter(lambda: stream.read(1024 * 1024), b""), media_type=asset["contentType"],
+        background=BackgroundTask(stream.close),
+        headers={"Content-Length": str(size), "Cache-Control": "private, no-store"},
+    )
+
+
+@router.get("/{slug}/photos/{photo_id}/transparency-transfer")
+def verify_transparency_transfer(slug: Slug, photo_id: int, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        photo = photo_from_shoot(cursor, slug, owner, photo_id)
+        asset = stored_transparency(photo)
+        if not asset or asset.get("transferFileId") is None:
+            raise HTTPException(404, "No verified transparency transfer is pending.")
+        try:
+            original_images.verify_asset(asset)
+            if photo["Basename"]:
+                expected = f"clock/{photo_id}/{asset['sha256']}.png"
+                if photo.get("ClockImageObjectKey") != expected:
+                    raise ValueError("The clock image link has changed.")
+                original_images.verify_asset({**asset, "storageKey": expected})
+        except original_images.STORAGE_ERRORS as error:
+            raise media_storage_error("verify transfer", error) from None
+        return {"fileId": asset["transferFileId"], "sha256": asset["sha256"], "byteSize": asset["byteSize"],
+                "canRemove": not DBshoots.agent_file_in_use(cursor, asset["transferFileId"])}
+
+
+@router.delete("/{slug}/photos/{photo_id}/transparency-transfer")
+def complete_transparency_transfer(slug: Slug, photo_id: int, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        photo = photo_from_shoot(cursor, slug, owner, photo_id)
+        asset = stored_transparency(photo)
+        if asset and "transferFileId" in asset:
+            asset.pop("transferFileId")
+            DBshoots.set_selected_image(cursor, photo_id, asset)
+        return photo_response(photo_from_shoot(cursor, slug, owner, photo_id))
+
+
+@contextmanager
+def materialize_transparency(asset):
+    if not asset:
+        raise HTTPException(404, "No AWIM transparency is attached.")
+    try:
+        with TemporaryDirectory(prefix="awim-transparency-") as directory:
+            path = Path(directory) / "transparency.png"
+            stream, _ = original_images.open_asset(asset)
+            with closing(stream), path.open("wb") as output:
+                copyfileobj(stream, output, 1024 * 1024)
+            yield path
+    except original_images.STORAGE_ERRORS as error:
+        raise media_storage_error("read clock transparency", error) from None
+
+
+class StoredTransparencyReview(BaseModel):
+    calibrationId: int | None = None
+    cameraCaptureUtc: AwareDatetime | None = None
+    replaceSourceMetadata: bool = False
+
+
+@router.post("/{slug}/photos/{photo_id}/transparency-angles")
+def stored_transparency_angles(slug: Slug, photo_id: int, owner: Owner, payload: StoredTransparencyReview):
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug, lock=True)
+        photo = require_recorded_photo(cursor, shoot["GroupID"], photo_id)
+        _, calibration = require_batch_calibration(cursor, shoot, owner, payload.calibrationId)
+    with materialize_transparency(stored_transparency(photo)) as path:
+        try:
+            preview = camera.preview_photo_angles(path, json.loads(calibration["awimTag"]), photo)
+            json.dumps(preview, allow_nan=False)
+        except (ValueError, TypeError, KeyError, OSError, DecompressionBombError) as error:
+            raise HTTPException(422, f"Unable to preview photo angles: {error}") from None
+    return preview
+
+
+@router.post("/{slug}/photos/{photo_id}/transparency-scan")
+def stored_transparency_scan(slug: Slug, photo_id: int, owner: Owner, payload: StoredTransparencyReview):
+    with DBshoots.transaction() as cursor:
+        photo = photo_from_shoot(cursor, slug, owner, photo_id)
+        asset = stored_transparency(photo)
+        with materialize_transparency(asset) as path:
+            try:
+                source = metadata_tools.read_source_metadata(path)
+                archive = metadata_tools.archive_source_metadata(source, asset["filename"])
+            except (ValueError, TypeError, OSError) as error:
+                raise HTTPException(422, f"Unable to read image metadata: {error}") from None
+        if payload.replaceSourceMetadata or not metadata_tools.source_archive_has_image(photo.get("SourceImageMetadata")):
+            save_metadata_layer(cursor, photo, archive)
+        return metadata_scan_response(photo, source, replaced=payload.replaceSourceMetadata)
+
+
+@router.post("/{slug}/photos/{photo_id}/transparency-finalize")
+def finalize_stored_transparency(slug: Slug, photo_id: int, owner: Owner, payload: StoredTransparencyReview):
+    with DBshoots.transaction() as cursor:
+        asset = stored_transparency(photo_from_shoot(cursor, slug, owner, photo_id))
+    with materialize_transparency(asset) as path, path.open("rb") as stream:
+        return finalize_capture_image(
+            slug, photo_id, owner, UploadFile(stream, filename=asset["filename"]), False,
+            payload.cameraCaptureUtc, payload.calibrationId, None, asset=asset,
+        )
 
 
 @router.put("/{slug}/photos/{photo_id}/image")
@@ -562,6 +835,9 @@ def save_photo_selection(slug, photo_id, owner, payload, *, metadata=None):
             raise HTTPException(404, "Captured photo not found")
         if photo["Basename"]:
             raise HTTPException(409, "Photo has already been finalized")
+        existing = json.loads(photo["CameraReference"]).get("selectedImage") or {}
+        if existing.get("transferFileId") is not None:
+            raise HTTPException(409, "Finish transferring the Agent file first.")
         if payload is None:
             DBshoots.clear_selected_image(cursor, photo_id)
             save_metadata_layer(cursor, photo, None)
@@ -671,7 +947,7 @@ def select_original_image(slug: Slug, photo_id: int, owner: Owner, image: Annota
                 if not previous or not original_images.exists(previous):
                     stored = original_images.store(path, photo_id, digest, checksum)
             except original_images.STORAGE_ERRORS as error:
-                raise original_storage_error("upload", error) from None
+                raise media_storage_error("upload", error) from None
             try:
                 if previous:
                     original_id = previous["original_id"]
@@ -697,7 +973,7 @@ def download_original_image(slug: Slug, photo_id: int, original_id: int, owner: 
         try:
             stream, size = original_images.open_original(original)
         except original_images.STORAGE_ERRORS as error:
-            raise original_storage_error("download", error) from None
+            raise media_storage_error("download", error) from None
     return StreamingResponse(
         iter(lambda: stream.read(1024 * 1024), b""), media_type="image/jpeg", background=BackgroundTask(stream.close),
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(original['Filename'], safe='')}",
@@ -727,10 +1003,10 @@ def require_original_image(cursor, photo_id, original_id):
     return original
 
 
-def original_storage_error(operation, error):
+def media_storage_error(operation, error):
     reason = str(error) if isinstance(error, ValueError) else type(error).__name__
-    logger.warning("AWIM original JPEG %s failed: %s", operation, reason)
-    return HTTPException(503, "AWIM original JPEG R2 storage is unavailable")
+    logger.warning("AWIM media %s failed: %s", operation, reason)
+    return HTTPException(503, "AWIM media storage is unavailable")
 
 
 class OriginalMetadataScan(BaseModel):
@@ -751,7 +1027,7 @@ def rescan_original_metadata(slug: Slug, photo_id: int, original_id: int, owner:
                 except (ValueError, TypeError, OSError) as error:
                     raise HTTPException(422, f"Unable to re-scan the original JPEG: {error}") from None
         except original_images.STORAGE_ERRORS as error:
-            raise original_storage_error("re-scan", error) from None
+            raise media_storage_error("re-scan", error) from None
         if payload.replaceSourceMetadata or not metadata_tools.source_archive_has_image(
             photo.get("SourceImageMetadata"), original_id=original_id,
         ):
@@ -835,6 +1111,10 @@ def finalize_photo(
     calibration_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
     file_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
 ):
+    return finalize_capture_image(slug, photo_id, owner, image, confirm_match, camera_capture_utc, calibration_id, file_id)
+
+
+def finalize_capture_image(slug, photo_id, owner, image, confirm_match, camera_capture_utc, calibration_id, file_id, *, asset=None):
     filename = image.filename or ""
     stem = image_stem(filename)
     failure = None
@@ -845,7 +1125,8 @@ def finalize_photo(
         if photo is None or not photo["CaptureRequestID"]:
             raise HTTPException(404, "Captured photo not found")
         selection = json.loads(photo["CameraReference"]).get("selectedImage")
-        if selection and selection != {"fileId": file_id, "filename": filename}:
+        expected = asset if asset else {"fileId": file_id, "filename": filename}
+        if (selection and selection != expected) or (asset and not selection):
             raise HTTPException(409, "The selected image changed. Reopen the batch to review it.")
         if photo["Basename"]:
             if photo["UploadedFilename"] == filename:
@@ -886,6 +1167,8 @@ def finalize_photo(
             except (ValueError, TypeError, KeyError, OSError) as error:
                 failure = HTTPException(422, f"Unable to tag photo: {error}")
         if failure is None:
+            if asset:
+                DBshoots.set_clock_image(cursor, photo_id, clock_image_for_asset(photo, asset))
             DBsqlstatements.update_scratchpad(tag, derived, filename, cursor=cursor, calibration_id=batch_calibration_id)
             return {"photoId": photo_id, "basename": basename, "uploadedFilename": filename,
                     "awimTag": tag, "calibrationId": batch_calibration_id}

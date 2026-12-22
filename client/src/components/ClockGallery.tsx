@@ -21,11 +21,13 @@ function ClockGallery({ loading, MomentsArray, photoIds, imagesSet, astroData, b
   if (loading) return <p>Loading image, awimtag, astroData, bodiesInImageData. This can take some minutes.</p>;
   if (photoIds.length === 0) return <p>No clock photos matched.</p>;
   const index = currentIndex % photoIds.length;
-  const photoId = photoIds[index];
+  const playableOffset = photoIds.findIndex((_, offset) => imagesSet[photoIds[(index + offset) % photoIds.length]]?.imageUrl);
+  if (playableOffset < 0) return <p>No clock photos have an image yet.</p>;
+  const playableIndex = (index + playableOffset) % photoIds.length;
+  const photoId = photoIds[playableIndex];
   const photo = imagesSet[photoId];
-  if (!photo?.imageUrl) return <p>This clock photo has no published image.</p>;
   const apiBase = new URL(`${(import.meta.env.VITE_BACKEND_URL ?? "").replace(/\/+$/u, "")}/`, window.location.origin);
-  const imageSrc = new URL(photo.imageUrl, apiBase).href;
+  const imageSrc = new URL(photo.imageUrl!, apiBase).href;
 
   return (
     <div>
@@ -37,7 +39,7 @@ function ClockGallery({ loading, MomentsArray, photoIds, imagesSet, astroData, b
         astroData={astroData}
         bodiesInImage={bodiesInImages?.[photoId]}
         MagRankAllMax={MagRankAllMax}
-        onAnimationComplete={() => setCurrentIndex((index + 1) % photoIds.length)}
+        onAnimationComplete={() => setCurrentIndex((playableIndex + 1) % photoIds.length)}
         RepeatLimit={RepeatLimit}
         frameDuration={frameDuration}
         mode={mode}

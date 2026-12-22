@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 
 from shoot_api import (
-    DBshoots, DBsqlstatements, SelectedImage, ShootPatch, clear_photo_image, finalize_photo, original_images,
+    DBshoots, DBsqlstatements, SelectedImage, ShootPatch, calibrations_router, clear_photo_image, finalize_photo, original_images,
     match_candidates, patch_shoot, preview_photo_angles, router, select_photo_image, select_photo_image_file,
 )
 
@@ -283,6 +283,114 @@ class BatchCalibrationTest(unittest.TestCase):
         self.assertEqual(flat['filename'], 'hdr.png')
         self.assertEqual(len(objects), 1)
         self.assertIn(originals[2]['StorageKey'], objects)
+
+    def test_new_calibration_saves_awim_object_without_an_agent_file(self):
+        app = FastAPI()
+        app.include_router(calibrations_router)
+        self.patches.enter_context(patch.dict('os.environ', {'AWIM_ADMIN_TOKEN': 'A' * 48}))
+        client = TestClient(app, headers={'Authorization': 'Bearer ' + 'A' * 48, 'X-AWIM-Owner': '42'})
+        asset = {'bucket': 'clock', 'storageKey': 'calibrations/42/' + 'a' * 64 + '.jpg',
+                 'contentType': 'image/jpeg', 'byteSize': 5, 'sha256': 'a' * 64}
+        saved = {'calibration_id': 3, 'AgentFileID': None, 'ImageStorage': json.dumps(asset),
+                 'ImageFilename': '0001.jpg', 'ImageWidth': 300, 'ImageHeight': 200, 'CameraName': 'Camera',
+                 'LensName': 'Lens', 'FocalLengthMm': 20, 'DistanceCm': 500, 'Quadrant': 'RB',
+                 'Points': json.dumps({'version': 1, 'targetPixel': [150.0, 100.0], 'points': []}),
+                 'awimTag': json.dumps(self.calibration)}
+        writer = self.patches.enter_context(patch.object(DBsqlstatements, 'save_camera_calibration', return_value=saved))
+        storage = self.patches.enter_context(patch.object(original_images, 'store_asset', return_value=asset))
+        self.patches.enter_context(patch('shoot_api.camera.generate_camera_AWIM_from_json', return_value=(self.calibration, {})))
+        measurements = {'version': 1, 'targetPixel': [150, 100], 'imageSize': [300, 200], 'points': [],
+                        'cameraName': 'Camera', 'lensName': 'Lens', 'focalLengthMm': 20, 'distanceCm': 500, 'quadrant': 'RB'}
+        image = self.image(300, 200).file.read()
+        response = client.put('/v1/calibrations/4bf34cbd-5598-4bf9-ae95-f9a095067fb0',
+                              files={'image': ('0001.jpg', image, 'image/jpeg')},
+                              data={'measurements': json.dumps(measurements)})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['calibrationId'], 3)
+        self.assertEqual(storage.call_args.args[1:], ('calibrations', 42, 'image/jpeg'))
+        self.assertIsNone(writer.call_args.args[3])
+        self.assertEqual(json.loads(writer.call_args.args[-1]), asset)
+
+    def test_existing_and_new_transparencies_use_the_same_clock_storage_flow(self):
+        app = FastAPI()
+        app.include_router(router)
+        self.patches.enter_context(patch.dict('os.environ', {'AWIM_ADMIN_TOKEN': 'A' * 48}))
+        client = TestClient(app, headers={'Authorization': 'Bearer ' + 'A' * 48, 'X-AWIM-Owner': '42'})
+        url = '/v1/shoots/night-sky/photos/9'
+        contents = BytesIO()
+        Image.new('RGBA', (300, 200)).save(contents, format='PNG')
+        png = contents.getvalue()
+        filename = 'hdr.png'
+        digest = sha256(png).hexdigest()
+        seen = []
+        r2 = Mock()
+        objects = {}
+
+        def put_object(**values):
+            self.assertEqual(values['Body'].read(), png)
+            objects[values['Key']] = {
+                'ContentLength': values['ContentLength'], 'ContentType': values['ContentType'],
+                'Metadata': values['Metadata'], 'ETag': 'example',
+            }
+            seen.append(values['Key'])
+
+        def head_object(Bucket, Key):
+            if Key not in objects:
+                raise ClientError({'ResponseMetadata': {'HTTPStatusCode': 404}, 'Error': {'Code': '404'}}, 'HeadObject')
+            return objects[Key]
+
+        def copy_object(**values):
+            self.assertEqual(values['CopySourceIfMatch'], 'example')
+            objects[values['Key']] = dict(objects[values['CopySource']['Key']])
+            seen.append(values['Key'])
+
+        r2.put_object.side_effect = put_object
+        r2.head_object.side_effect = head_object
+        r2.copy_object.side_effect = copy_object
+        r2.get_object.side_effect = lambda Bucket, Key: {**head_object(Bucket, Key), 'Body': BytesIO(png)}
+        self.patches.enter_context(patch.object(original_images, 'clock_r2', return_value=('clock', r2)))
+
+        def set_selected(cursor, photo_id, image):
+            reference = json.loads(self.photo['CameraReference'])
+            reference['selectedImage'] = image
+            self.photo['CameraReference'] = json.dumps(reference)
+
+        def set_clock_key(cursor, photo_id, key):
+            self.photo['ClockImageObjectKey'] = key
+
+        self.patches.enter_context(patch.object(DBshoots, 'set_selected_image', side_effect=set_selected))
+        self.patches.enter_context(patch.object(DBshoots, 'set_clock_image', side_effect=set_clock_key))
+        self.patches.enter_context(patch.object(DBshoots, 'agent_file_in_use', return_value=False))
+        self.shoot['CameraCalibrationID'] = 21
+        file = lambda: {'image': (filename, png, 'image/png')}
+        upload = client.put(f'{url}/transparency', files=file())
+        self.assertEqual(upload.status_code, 200, upload.text)
+        self.assertEqual(upload.json()['selectedImage']['storageKey'], f'transparencies/9/{digest}.png')
+        self.assertNotIn('fileId', upload.json()['selectedImage'])
+        self.assertIsNone(self.photo.get('ClockImageObjectKey'))
+
+        with patch('shoot_api.camera.astropytools.AzArts_to_RADecs', side_effect=lambda location, moment, grid: grid):
+            finalized = client.post(f'{url}/transparency-finalize', json={
+                'calibrationId': 21, 'cameraCaptureUtc': '2026-12-18T22:12:00Z',
+            })
+        self.assertEqual(finalized.status_code, 200, finalized.text)
+        self.assertEqual(self.photo['ClockImageObjectKey'], f'clock/9/{digest}.png')
+        first_objects = list(seen)
+
+        set_selected(self.cursor, 9, {'filename': filename, 'fileId': 685})
+        self.photo.update(Basename=finalized.json()['basename'], UploadedFilename=filename,
+                          awimTag=json.dumps(finalized.json()['awimTag']), ClockImageObjectKey=None)
+        objects.clear()
+        seen.clear()
+        moved = client.put(f'{url}/transparency', files=file(), data={'file_id': '685', 'transfer': 'true'})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(seen, first_objects)
+        receipt = client.get(f'{url}/transparency-transfer')
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        self.assertEqual(receipt.json(), {'fileId': 685, 'sha256': digest, 'byteSize': len(png), 'canRemove': True})
+        objects.pop(self.photo['ClockImageObjectKey'])
+        rejected = client.get(f'{url}/transparency-transfer')
+        self.assertEqual(rejected.status_code, 503)
 
     def test_finalization_uses_batch_calibration_and_records_it_with_the_tag(self):
         reviewed_time = datetime(2025, 6, 1, 2, tzinfo=timezone.utc)

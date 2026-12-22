@@ -2,6 +2,13 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0013: awim-calibration-media
+-- Back up awim before this ALTER takes a metadata lock. Replay is safe.
+ALTER TABLE camera_calibrations
+  MODIFY COLUMN AgentFileID BIGINT UNSIGNED NULL COMMENT 'Legacy Agent file ID awaiting transfer.',
+  ADD COLUMN IF NOT EXISTS ImageStorage JSON NULL COMMENT 'AWIM R2 bucket, key, and integrity metadata.';
+-- end migration 0013
+
 -- migration 0012: photo-original-r2-bucket
 -- Back up awim and pause photo writers while this ALTER takes a metadata lock.
 -- This only adds the bucket column. R2 object keys use the existing StorageKey.

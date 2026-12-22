@@ -483,25 +483,25 @@ FROM camera_calibrations WHERE OwnerPersonID = ? ORDER BY CreatedAt DESC, calibr
 
 def get_camera_calibration(cursor, owner_id, calibration_id):
     cursor.execute("""
-SELECT AgentFileID, ImageFilename, ImageWidth, ImageHeight, CameraName, LensName,
+SELECT AgentFileID, ImageStorage, ImageFilename, ImageWidth, ImageHeight, CameraName, LensName,
        FocalLengthMm, DistanceCm, Quadrant, Points, awimTag
 FROM camera_calibrations WHERE OwnerPersonID = ? AND calibration_id = ?
 """, (owner_id, calibration_id))
     return cursor.fetchone()
 
 
-def save_camera_calibration(cursor, owner_id, request_id, file_id, filename, measurements, points, tag):
+def save_camera_calibration(cursor, owner_id, request_id, file_id, filename, measurements, points, tag, image_storage=None):
     cursor.execute("""
 INSERT INTO camera_calibrations
-    (OwnerPersonID, SaveRequestID, AgentFileID, ImageFilename, ImageWidth, ImageHeight,
+    (OwnerPersonID, SaveRequestID, AgentFileID, ImageStorage, ImageFilename, ImageWidth, ImageHeight,
      CameraName, LensName, FocalLengthMm, DistanceCm, Quadrant, Points, awimTag)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE SaveRequestID = VALUES(SaveRequestID)
-""", (owner_id, request_id, file_id, filename, *measurements.imageSize,
+""", (owner_id, request_id, file_id, image_storage, filename, *measurements.imageSize,
       measurements.cameraName, measurements.lensName, measurements.focalLengthMm, measurements.distanceCm,
       measurements.quadrant, points, tag))
     cursor.execute("""
-SELECT calibration_id, AgentFileID, ImageFilename, ImageWidth, ImageHeight, CameraName, LensName,
+SELECT calibration_id, AgentFileID, ImageStorage, ImageFilename, ImageWidth, ImageHeight, CameraName, LensName,
        FocalLengthMm, DistanceCm, Quadrant, Points, awimTag
 FROM camera_calibrations WHERE OwnerPersonID = ? AND SaveRequestID = ?
 """, (owner_id, request_id))
