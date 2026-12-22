@@ -93,13 +93,28 @@ export async function setClockImageKey(photo, key) {
 }
 
 // Clock administration
-const destinationClock = "OwnerKey IS NULL AND GroupType IN ('clock', 'glockenspiel')";
+const clockMediaGroups = "OwnerKey IS NULL AND GroupType IN ('clock', 'glockenspiel')";
+const catalogGroups = "OwnerKey IS NULL AND GroupType IN ('clock', 'tag', 'glockenspiel')";
+const groupFields = "group_id AS groupId, GroupSlug AS slug, GroupName AS name, GroupType AS type";
+const locationFields = "loc_id AS locationId, LocationName AS name, CenterLatitude AS latitude, CenterLongitude AS longitude";
+const townSquare = "LocationType = 'town_square' AND CenterLatitude IS NOT NULL AND CenterLongitude IS NOT NULL";
+
+function catalogError(message, status) {
+  return Object.assign(new Error(message), { catalogStatus: status });
+}
 
 export async function listAdminGroups({ afterId, limit }) {
   const [rows] = await pool.execute(`
-    SELECT group_id AS groupId, GroupSlug AS slug, GroupName AS name, GroupType AS type
-    FROM photos_groups WHERE ${destinationClock} AND group_id > ?
+    SELECT ${groupFields} FROM photos_groups WHERE ${catalogGroups} AND group_id > ?
     ORDER BY group_id LIMIT ?
+  `, [afterId, limit]);
+  return rows;
+}
+
+export async function listAdminLocations({ afterId, limit }) {
+  const [rows] = await pool.execute(`
+    SELECT ${locationFields} FROM locations WHERE ${townSquare} AND loc_id > ?
+    ORDER BY loc_id LIMIT ?
   `, [afterId, limit]);
   return rows;
 }
@@ -107,38 +122,164 @@ export async function listAdminGroups({ afterId, limit }) {
 const photoAdminFields = `
   p.photo_id AS photoId, p.Basename AS basename, p.UploadedFilename AS uploadedFilename,
   p.SiteName AS siteName, p.Description AS description, p.MomentCapture AS capturedAtUtc,
-  p.awimTag IS NOT NULL AS hasAwimTag, p.ClockImageObjectKey AS clockImageObjectKey
+  p.awimTag IS NOT NULL AS hasAwimTag, p.ClockImageObjectKey AS clockImageObjectKey,
+  p.LocationID AS locationId, l.LocationName AS locationName
 `;
+const photoCatalog = "FROM photos_awim p LEFT JOIN locations l ON l.loc_id = p.LocationID";
+
+async function withPhotoGroups(connection, photos) {
+  if (!photos.length) return photos;
+  const [memberships] = await connection.query(`
+    SELECT pg.PhotoID AS photoId, ${groupFields}
+    FROM photos_groups_join pg JOIN photos_groups g ON g.group_id = pg.GroupID
+    WHERE pg.PhotoID IN (?) AND ${catalogGroups} ORDER BY pg.PhotoID, g.group_id
+  `, [photos.map(({ photoId }) => photoId)]);
+  const byId = new Map(photos.map((photo) => [photo.photoId, { ...photo, groups: [] }]));
+  for (const { photoId, ...group } of memberships) byId.get(photoId).groups.push(group);
+  return Array.from(byId.values());
+}
 
 export async function listAdminPhotos({ afterId, limit, groupId }) {
   const [rows] = await pool.execute(`
-    SELECT ${photoAdminFields} FROM photos_awim p
+    SELECT ${photoAdminFields} ${photoCatalog}
     WHERE p.photo_id > ?
     ${groupId === null ? "" : `AND EXISTS (
-      SELECT 1 FROM photos_groups_join pg WHERE pg.PhotoID = p.photo_id AND pg.GroupID = ?
+      SELECT 1 FROM photos_groups_join pg JOIN photos_groups g ON g.group_id = pg.GroupID
+      WHERE pg.PhotoID = p.photo_id AND pg.GroupID = ? AND ${catalogGroups}
     )`}
     ORDER BY p.photo_id LIMIT ?
   `, groupId === null ? [afterId, limit] : [afterId, groupId, limit]);
-  return rows;
+  return withPhotoGroups(pool, rows);
 }
 
-export async function getAdminPhoto(photoId) {
-  const [[photo]] = await pool.execute(`
-    SELECT ${photoAdminFields} FROM photos_awim p WHERE p.photo_id = ?
+export async function getAdminPhoto(photoId, connection = pool) {
+  const [photos] = await connection.execute(`
+    SELECT ${photoAdminFields} ${photoCatalog} WHERE p.photo_id = ?
   `, [photoId]);
-  if (!photo) return null;
-  const [groups] = await pool.execute(`
-    SELECT g.group_id AS groupId, g.GroupSlug AS slug, g.GroupName AS name, g.GroupType AS type
-    FROM photos_groups_join pg JOIN photos_groups g ON g.group_id = pg.GroupID
-    WHERE pg.PhotoID = ? ORDER BY g.group_id
-  `, [photoId]);
-  return { ...photo, groups };
+  const [photo] = await withPhotoGroups(connection, photos);
+  return photo;
+}
+
+async function catalogTransaction(operation) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    try {
+      const result = await operation(connection);
+      await connection.commit();
+      return result;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    }
+  } finally {
+    connection.release();
+  }
+}
+
+// Public slugs and names have no unique key when OwnerKey is NULL.
+async function createCatalogEntry(collection, operation) {
+  const connection = await pool.getConnection();
+  const lock = `timev3.clock-catalog.${collection}`;
+  try {
+    const [[{ acquired }]] = await connection.execute("SELECT GET_LOCK(?, 5) AS acquired", [lock]);
+    if (Number(acquired) !== 1) throw catalogError("Another catalog entry is being saved. Try again.", 503);
+    try {
+      // Each operation inserts at most one row, which commits before releasing the lock.
+      return await operation(connection);
+    } finally {
+      await connection.execute("SELECT RELEASE_LOCK(?)", [lock]);
+    }
+  } finally {
+    connection.release();
+  }
+}
+
+export function createAdminGroup({ type, name, slug }) {
+  return createCatalogEntry("groups", async (connection) => {
+    const [[existing]] = await connection.execute(`
+      SELECT ${groupFields} FROM photos_groups WHERE OwnerKey IS NULL AND GroupType = ?
+        AND ${type === "clock" ? "GroupSlug = ?" : "BINARY GroupName = BINARY ?"}
+      ORDER BY group_id LIMIT 1
+    `, [type, type === "clock" ? slug : name]);
+    if (existing) {
+      if (type === "tag" || (existing.name === name && existing.slug === slug)) return existing;
+      throw catalogError("A clock already uses that slug.", 409);
+    }
+    const [insert] = await connection.execute(
+      "INSERT INTO photos_groups (GroupType, GroupName, GroupSlug) VALUES (?, ?, ?)", [type, name, slug],
+    );
+    return { groupId: insert.insertId, type, name, slug };
+  });
+}
+
+export function createAdminLocation({ name, latitude, longitude }) {
+  return createCatalogEntry("locations", async (connection) => {
+    const [[existing]] = await connection.execute(`
+      SELECT ${locationFields} FROM locations WHERE LocationType = 'town_square' AND LocationName = ?
+        AND CenterLatitude = ? AND CenterLongitude = ?
+      ORDER BY loc_id LIMIT 1
+    `, [name, latitude, longitude]);
+    if (existing) return existing;
+    const [insert] = await connection.execute(`
+      INSERT INTO locations (LocationName, LocationType, CenterLatitude, CenterLongitude)
+      VALUES (?, 'town_square', ?, ?)
+    `, [name, latitude, longitude]);
+    return { locationId: insert.insertId, name, latitude, longitude };
+  });
+}
+
+function distanceToCenter(photo, center) {
+  if (!center || photo.latitude === null || photo.longitude === null) return null;
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const from = radians(photo.latitude);
+  const to = radians(center.latitude);
+  const longitudeDelta = radians(center.longitude - photo.longitude);
+  const haversine = Math.sin((to - from) / 2) ** 2
+    + Math.cos(from) * Math.cos(to) * Math.sin(longitudeDelta / 2) ** 2;
+  return 2 * 6371008.8 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, haversine))));
+}
+
+export function updateAdminPhoto(photoId, { locationId, addGroupIds, removeGroupIds }) {
+  return catalogTransaction(async (connection) => {
+    const groupIds = [...addGroupIds, ...removeGroupIds].sort((a, b) => a - b);
+    if (groupIds.length) {
+      const [groups] = await connection.query(`
+        SELECT group_id FROM photos_groups WHERE group_id IN (?) AND ${catalogGroups}
+        ORDER BY group_id FOR UPDATE
+      `, [groupIds]);
+      if (groups.length !== groupIds.length) throw catalogError("A clock, tag, or glockenspiel could not be found.", 404);
+    }
+    const [[photo]] = await connection.execute(`
+      SELECT photo_id, Latitude AS latitude, Longitude AS longitude FROM photos_awim WHERE photo_id = ? FOR UPDATE
+    `, [photoId]);
+    if (!photo) throw catalogError("AWIM photo not found.", 404);
+    if (locationId !== undefined) {
+      let center = null;
+      if (locationId !== null) {
+        [[center]] = await connection.execute(`
+          SELECT ${locationFields} FROM locations WHERE loc_id = ? AND ${townSquare} LOCK IN SHARE MODE
+        `, [locationId]);
+        if (!center) throw catalogError("Town square not found.", 404);
+      }
+      await connection.execute("UPDATE photos_awim SET LocationID = ?, DistanceFromCenter = ? WHERE photo_id = ?",
+        [locationId, distanceToCenter(photo, center), photoId]);
+    }
+    if (addGroupIds.length) await connection.query(`
+      INSERT INTO photos_groups_join (GroupID, PhotoID) VALUES ?
+      ON DUPLICATE KEY UPDATE PhotoID = VALUES(PhotoID)
+    `, [addGroupIds.map((groupId) => [groupId, photoId])]);
+    if (removeGroupIds.length) await connection.query(`
+      DELETE FROM photos_groups_join WHERE PhotoID = ? AND GroupID IN (?)
+    `, [photoId, removeGroupIds]);
+    return getAdminPhoto(photoId, connection);
+  });
 }
 
 async function findClockGroup(connection, groupId, lock = false) {
   const [[group]] = await connection.execute(`
     SELECT group_id AS groupId, GroupSlug AS slug, GroupName AS name, GroupType AS type
-    FROM photos_groups WHERE group_id = ? AND ${destinationClock} ${lock ? "FOR UPDATE" : ""}
+    FROM photos_groups WHERE group_id = ? AND ${clockMediaGroups} ${lock ? "FOR UPDATE" : ""}
   `, [groupId]);
   return group;
 }

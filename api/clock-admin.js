@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import express from "express";
 import {
-  getAdminPhoto, getClockPublishTarget, linkClockPublication, listAdminGroups, listAdminPhotos,
+  createAdminGroup, createAdminLocation, getAdminPhoto, getClockPublishTarget, linkClockPublication,
+  listAdminGroups, listAdminLocations, listAdminPhotos, updateAdminPhoto,
 } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
 import {
@@ -27,6 +28,21 @@ function pagination(query) {
 function page(rows, limit, idField) {
   const items = rows.slice(0, limit);
   return { items, nextAfterId: rows.length > limit ? items.at(-1)[idField] : null };
+}
+
+function validId(value) {
+  return Number.isInteger(value) && value >= 1 && value <= maximumId;
+}
+
+function groupIds(value) {
+  return Array.isArray(value) && value.length <= 100 && value.every(validId) && new Set(value).size === value.length
+    ? value : null;
+}
+
+function trimmedName(value, maximum) {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  return name.length && name.length <= maximum && !/[\u0000-\u001f\u007f]/u.test(name) ? name : null;
 }
 
 function photoSummary(photo, mediaBaseUrl) {
@@ -69,6 +85,39 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
     res.json(page(rows, paging.limit, "groupId"));
   }));
 
+  router.get("/locations", route(async (req, res) => {
+    const paging = pagination(req.query);
+    if (!paging) return res.status(400).json({ error: "Invalid pagination. Use afterId and limit (1–100)." });
+    const rows = await listAdminLocations({ ...paging, limit: paging.limit + 1 });
+    res.json(page(rows, paging.limit, "locationId"));
+  }));
+
+  const parseJson = express.json({ limit: "16kb" });
+  router.post("/groups", parseJson, route(async (req, res) => {
+    const { type, name: inputName, slug: inputSlug } = req.body ?? {};
+    const name = trimmedName(inputName, type === "tag" ? 255 : 256);
+    if (!name || !["clock", "tag"].includes(type)) return res.status(400).json({ error: "Enter a name for a clock or tag." });
+    if (type === "clock" && inputSlug !== undefined && typeof inputSlug !== "string") {
+      return res.status(400).json({ error: "Enter a clock slug using letters, digits, and hyphens." });
+    }
+    const slug = type === "clock" ? (inputSlug?.trim() || name.normalize("NFKD").replace(/\p{M}/gu, "")
+      .toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-|-$/gu, "")) : null;
+    if (slug !== null && (slug.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug))) {
+      return res.status(400).json({ error: "Use a clock slug of up to 100 lowercase letters, digits, and hyphens." });
+    }
+    res.json(await createAdminGroup({ type, name, slug }));
+  }));
+
+  router.post("/locations", parseJson, route(async (req, res) => {
+    const { name: inputName, latitude, longitude } = req.body ?? {};
+    const name = trimmedName(inputName, 255);
+    if (!name || !Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+        !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
+      return res.status(400).json({ error: "Enter a town square name, latitude from −90 to 90, and longitude from −180 to 180." });
+    }
+    res.json(await createAdminLocation({ name, latitude, longitude }));
+  }));
+
   router.get("/photos", route(async (req, res) => {
     const paging = pagination(req.query);
     const groupId = integer(req.query.groupId ?? "0", 0, maximumId);
@@ -85,6 +134,22 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
     if (photoId === null) return res.status(400).json({ error: "Invalid photo ID." });
     const photo = await getAdminPhoto(photoId);
     if (!photo) return res.status(404).json({ error: "AWIM photo not found." });
+    res.json(photoSummary(photo, mediaBaseUrl));
+  }));
+
+  router.patch("/photos/:photoId", parseJson, route(async (req, res) => {
+    const photoId = integer(req.params.photoId, 1, maximumId);
+    const { locationId, addGroupIds: adds = [], removeGroupIds: removes = [] } = req.body ?? {};
+    const addGroupIds = groupIds(adds);
+    const removeGroupIds = groupIds(removes);
+    if (photoId === null || (locationId != null && !validId(locationId)) || !addGroupIds || !removeGroupIds
+      || addGroupIds.some((id) => removeGroupIds.includes(id))) {
+      return res.status(400).json({ error: "Provide a valid photo, town square, and distinct membership changes." });
+    }
+    if (locationId === undefined && !addGroupIds.length && !removeGroupIds.length) {
+      return res.status(400).json({ error: "Provide at least one photo change." });
+    }
+    const photo = await updateAdminPhoto(photoId, { locationId, addGroupIds, removeGroupIds });
     res.json(photoSummary(photo, mediaBaseUrl));
   }));
 
@@ -135,8 +200,10 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
   router.use((_req, res) => res.status(404).json({ error: "Clock management route not found." }));
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
+    if (error.catalogStatus) return res.status(error.catalogStatus).json({ error: error.message });
+    if (error.type === "entity.parse.failed") return res.status(400).json({ error: "Clock management request must contain valid JSON." });
     if (error instanceof ClockImageInputError) return res.status(422).json({ error: error.message });
-    if (error.status === 413) return res.status(413).json({ error: "PNG exceeds 100 MB." });
+    if (error.status === 413) return res.status(413).json({ error: "Clock management request is too large." });
     if (error.status === 415) return res.status(415).json({ error: "Send an uncompressed HTTP body with Content-Type: image/png." });
     if (error.status === 400) return res.status(400).json({ error: "Could not read the PNG request body." });
     console.error("Clock management request failed:", error.name, error.code);

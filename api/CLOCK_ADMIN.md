@@ -1,7 +1,7 @@
 # Clock management API
 
-Time V3 owns clock publication. Agent can call this API after a photo has
-been recorded and finalized through the existing AWIM capture API.
+Time V3 owns the clock photo catalog. Agent manages which clocks, tags, and
+glockenspiels include each photo and which town square it belongs to.
 
 ## Access for one Agent person
 
@@ -14,7 +14,7 @@ been recorded and finalized through the existing AWIM capture API.
    clock. The same value is available as `person.personId` from Agent's
    `GET /api/auth/session`.
 3. Agent checks the authenticated person's ID for both services. Clock
-   publishing and image review require a browser session. A linked device
+   management and image review require a browser session. A linked device
    belonging to that person can use AWIM capture.
 4. Agent calls `http://127.0.0.1:5001/v1/clock-admin` over loopback with the
    clock API token. Keep the token server-side. Time V3 checks the direct
@@ -38,22 +38,33 @@ publish.
 The Time V3 API process needs `CLOCK_MEDIA_BASE_URL` and the clock bucket's
 `R2_*` settings for publishing. MariaDB migration `0007` is required.
 
-## Browse
+## Photo catalog
 
 | Method and path (relative to the base above) | Response |
 | --- | --- |
-| `GET /groups` | Public clock and glockenspiel destinations as `{groupId, slug, name, type}` |
-| `GET /photos` | Photo catalog, including legacy and unpublished photos. Optional `groupId` filter |
-| `GET /photos/{photoId}` | The photo summary plus its current `groups` |
+| `GET /groups` | Configured clocks, tags, and glockenspiels as `{groupId, slug, name, type}` |
+| `GET /locations` | Town squares as `{locationId, name, latitude, longitude}` |
+| `GET /photos` | All photos and their memberships. Optional `groupId` filter |
+| `GET /photos/{photoId}` | The photo summary and its current `groups` |
+| `POST /groups` | Create a clock or tag with `{type, name, slug?}`. A clock slug can be derived from its name. |
+| `POST /locations` | Create a town square with `{name, latitude, longitude}` |
+| `PATCH /photos/{photoId}` | Set `locationId` or change memberships with `addGroupIds` and `removeGroupIds`. Returns the updated photo. |
 
 List routes return `{items, nextAfterId}` with ascending IDs. Pass
 `afterId=nextAfterId` to continue until the cursor is null. `limit` defaults
 to 50 and accepts 1–100. Photo summaries include `photoId`, `basename`,
 `uploadedFilename`, `siteName`, `description`, `capturedAtUtc`,
-`hasAwimTag`, `clockImageObjectKey`, and `imageUrl`. Published photos also
-include `imageVariants`.
+`hasAwimTag`, `clockImageObjectKey`, `imageUrl`, `locationId`, `locationName`,
+and `groups`. Photos with a clock image also include `imageVariants`.
 
-## Publish
+A photo update can set a town square or clear it with `locationId: null`.
+Location assignment also refreshes the photo’s distance from the town center.
+Each membership array accepts up to 100 distinct group IDs. The update applies
+all requested changes together and leaves other memberships in place. Clock,
+tag, and glockenspiel memberships are shared with the existing clock display
+queries.
+
+## Clock image transfer for existing callers
 
 Send `PUT /groups/{groupId}/photos/{photoId}` with the finished transparent
 PNG as the raw request body and `Content-Type: image/png`. The 100 MB
@@ -79,5 +90,4 @@ PNG or aspect ratio, and 502 for a failed R2 operation. A 503 with
 `Retry-After` indicates that another upload is in progress. Error responses
 use `{error: string}`.
 
-Photo and group changes beyond browsing and publishing are separate
-operations. The current CLI can still replace an existing PNG.
+The Clock API’s command-line image tool can replace an existing stored PNG.
