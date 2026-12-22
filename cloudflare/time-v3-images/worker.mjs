@@ -28,8 +28,7 @@ export default {
     const [, route, variant, ...parts] = url.pathname.split("/");
     const key = parts.join("/");
 
-    // The bucket is dedicated to published clock PNGs. Keep private uploads
-    // and attachments in a separate bucket.
+    // Only clock PNG keys are public. AWIM original JPEGs live under originals/.
     if (route !== "images" || !clockImageKeyPattern.test(key)) {
       return errorResponse("Image not found", 404);
     }

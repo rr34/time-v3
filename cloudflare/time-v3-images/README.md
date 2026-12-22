@@ -9,8 +9,9 @@ a human-readable label and provides matching for the one-time backfill.
 
 1. Use the dedicated `time-v3-astronomical-clock` R2 bucket and object read/write
    credentials scoped to it. Keep the bucket private and publish clock PNGs
-   through the Worker. Keep other files, including photo originals and
-   unpublished uploads, in separate storage.
+   through the Worker, which serves `clock/<photo_id>/<hash>.png` keys.
+   AWIM stores original JPEGs under `originals/` in the same private
+   bucket and serves them to Agent through its authenticated API.
 2. Deploy the Worker from the repository root. Wrangler prints its public
    URL, `https://time-v3-images.timev3.workers.dev`. The Worker
    requests remote image transformations through `cf.image`.

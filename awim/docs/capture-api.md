@@ -108,17 +108,19 @@ the measurement fields directly and edits an unfinished record. The public `/ope
 
 The **clock transparency** is the image AWIM previews and finalizes. Attach
 one or more full-resolution original JPEGs for the same photo. AWIM stores
-the JPEGs unchanged in its own persistent media directory and records their
-file links in `awim.photo_original_images`. The transparency and all originals
+the JPEGs unchanged in the Time v3 R2 bucket under `originals/` and records
+their bucket and object key in `awim.photo_original_images`. The transparency and all originals
 share one flat `photos_awim.SourceImageMetadata` archive on that photo row.
 Transparency fields use their existing keys, and original fields use keys such
 as `originals.12.exif.Exif.Photo.DateTimeOriginal`.
 
-Apply Time v3 migration `0011` before restarting AWIM. Set
-`AWIM_ORIGINAL_IMAGE_DIR` in `awim/.env` to an absolute directory on the
-persistent volume of your choice. Create it with mode `0700`, owned by the
-`awim.service` user. Include the directory in the AWIM media backup alongside
-the database. Original downloads require the authenticated AWIM owner.
+Apply Time v3 migration `0012` and install the Python requirements before
+restarting AWIM. AWIM can use the existing clock `R2_*` values in `api/.env`
+if the service can read the file. Otherwise put the bucket, account ID or
+endpoint, and bucket-scoped object read/write credentials in `awim/.env`.
+Keep direct public bucket access disabled. The public clock Worker serves
+`clock/<photo_id>/<hash>.png` keys. Agent downloads originals through the
+authenticated AWIM API. Temporary working files are discarded after parsing.
 
 On `/v1/shoots/{slug}/photos/{photoId}`, use multipart `PUT /original-image`
 with an `image` part (`.jpg` or `.jpeg`, up to 100 MiB) to attach and

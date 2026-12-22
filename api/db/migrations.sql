@@ -2,6 +2,14 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0012: photo-original-r2-bucket
+-- Back up awim and pause photo writers while this ALTER takes a metadata lock.
+-- This only adds the bucket column. R2 object keys use the existing StorageKey.
+ALTER TABLE photo_original_images
+  ADD COLUMN IF NOT EXISTS R2Bucket VARCHAR(63) CHARACTER SET ascii NULL
+    COMMENT 'Time v3 R2 bucket containing the original JPEG.';
+-- end migration 0012
+
 -- migration 0011: photo-original-images
 -- Back up awim before applying. Replay is safe.
 CREATE TABLE IF NOT EXISTS photo_original_images (

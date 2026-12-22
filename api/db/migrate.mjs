@@ -474,7 +474,8 @@ async function verifyPhotos(connection, version) {
     if (original.get("original_id")?.columnKey !== "PRI" || id?.referencedTable !== "photos_awim"
       || id.referencedColumn !== "photo_id" || original.get("Filename")?.type !== "varchar(255)"
       || original.get("StorageKey")?.type !== "varchar(80)" || original.get("ContentSha256")?.type !== "char(64)"
-      || original.has("SourceImageMetadata")) {
+      || original.has("SourceImageMetadata")
+      || (version >= 12 && original.get("R2Bucket")?.type !== "varchar(63)")) {
       throw new Error("Expected photo_original_images to store JPEG file links.");
     }
   }

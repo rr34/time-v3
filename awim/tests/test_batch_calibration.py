@@ -2,18 +2,20 @@
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 from io import BytesIO
-from tempfile import TemporaryDirectory
+from base64 import b64encode
+from hashlib import md5, sha256
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
+from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 
 from shoot_api import (
-    DBshoots, DBsqlstatements, SelectedImage, ShootPatch, clear_photo_image, finalize_photo,
+    DBshoots, DBsqlstatements, SelectedImage, ShootPatch, clear_photo_image, finalize_photo, original_images,
     match_candidates, patch_shoot, preview_photo_angles, router, select_photo_image, select_photo_image_file,
 )
 
@@ -147,6 +149,40 @@ class BatchCalibrationTest(unittest.TestCase):
 
     def test_original_jpeg_is_owned_by_awim_and_supplies_transparency_capture_time(self):
         originals = {}
+        objects = {}
+        bucket = 'time-v3-astronomical-clock'
+
+        def put_object(*, Bucket, Key, Body, ContentLength, ContentType, ContentMD5, CacheControl, Metadata):
+            data = Body.read()
+            self.assertEqual(Bucket, bucket)
+            self.assertRegex(Key, r'^originals/9/[0-9a-f]{32}\.jpg$')
+            self.assertEqual(ContentLength, len(data))
+            self.assertEqual(ContentType, 'image/jpeg')
+            self.assertEqual(ContentMD5, b64encode(md5(data, usedforsecurity=False).digest()).decode('ascii'))
+            self.assertEqual(Metadata['sha256'], sha256(data).hexdigest())
+            self.assertEqual(CacheControl, 'private, no-store')
+            objects[Key] = (data, Metadata)
+
+        def head_object(*, Bucket, Key):
+            self.assertEqual(Bucket, bucket)
+            if Key not in objects:
+                raise ClientError({'ResponseMetadata': {'HTTPStatusCode': 404}, 'Error': {'Code': '404'}}, 'HeadObject')
+            data, metadata = objects[Key]
+            return {'ContentLength': len(data), 'ContentType': 'image/jpeg', 'Metadata': metadata}
+
+        def get_object(*, Bucket, Key):
+            return {**head_object(Bucket=Bucket, Key=Key), 'Body': BytesIO(objects[Key][0])}
+
+        def delete_object(*, Bucket, Key):
+            self.assertEqual(Bucket, bucket)
+            objects.pop(Key, None)
+
+        r2 = Mock()
+        r2.put_object.side_effect = put_object
+        r2.head_object.side_effect = head_object
+        r2.get_object.side_effect = get_object
+        r2.delete_object.side_effect = delete_object
+        self.patches.enter_context(patch.object(original_images, 'clock_r2', return_value=(bucket, r2)))
         self.photo['SourceImageMetadata'] = json.dumps({'filename': 'hdr.png', 'fileId': 685})
 
         def update_list():
@@ -154,9 +190,12 @@ class BatchCalibrationTest(unittest.TestCase):
                 {'originalId': ident, 'filename': row['Filename']} for ident, row in originals.items()
             ])
 
-        def store(cursor, photo_id, filename, key, digest):
+        def store(cursor, photo_id, filename, bucket_name, key, digest):
             ident = len(originals) + 1
-            originals[ident] = {'original_id': ident, 'Filename': filename, 'StorageKey': key, 'ContentSha256': digest}
+            originals[ident] = {
+                'original_id': ident, 'Filename': filename, 'R2Bucket': bucket_name,
+                'StorageKey': key, 'ContentSha256': digest,
+            }
             update_list()
             return ident
 
@@ -169,10 +208,7 @@ class BatchCalibrationTest(unittest.TestCase):
 
         app = FastAPI()
         app.include_router(router)
-        directory = self.patches.enter_context(TemporaryDirectory())
-        self.patches.enter_context(patch.dict('os.environ', {
-            'AWIM_ORIGINAL_IMAGE_DIR': directory, 'AWIM_ADMIN_TOKEN': 'A' * 48,
-        }))
+        self.patches.enter_context(patch.dict('os.environ', {'AWIM_ADMIN_TOKEN': 'A' * 48}))
         self.patches.enter_context(patch.object(DBshoots, 'matching_original_image', side_effect=lambda _, __, digest:
                                                next((row for row in originals.values() if row['ContentSha256'] == digest), None)))
         self.patches.enter_context(patch.object(DBshoots, 'original_image', side_effect=lambda _, __, ident: originals.get(ident)))
@@ -203,7 +239,9 @@ class BatchCalibrationTest(unittest.TestCase):
         })
         self.assertEqual(second.status_code, 200, second.text)
         self.assertEqual(len(second.json()['originalImages']), 2)
-        self.assertEqual(len(list(Path(directory).iterdir())), 2)
+        self.assertEqual(len(objects), 2)
+        self.assertEqual(r2.put_object.call_count, 2)
+        self.assertEqual(originals[1]['R2Bucket'], bucket)
         flat = json.loads(self.photo['SourceImageMetadata'])
         self.assertEqual(flat['filename'], 'hdr.png')
         self.assertEqual(flat['originals.1.filename'], 'original.JPEG')
@@ -243,7 +281,8 @@ class BatchCalibrationTest(unittest.TestCase):
         self.assertNotIn('originals.1.filename', flat)
         self.assertEqual(flat['originals.2.filename'], 'second.jpg')
         self.assertEqual(flat['filename'], 'hdr.png')
-        self.assertEqual(len(list(Path(directory).iterdir())), 1)
+        self.assertEqual(len(objects), 1)
+        self.assertIn(originals[2]['StorageKey'], objects)
 
     def test_finalization_uses_batch_calibration_and_records_it_with_the_tag(self):
         reviewed_time = datetime(2025, 6, 1, 2, tzinfo=timezone.utc)

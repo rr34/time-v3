@@ -1,47 +1,137 @@
-"""AWIM-owned storage for the full-resolution original JPEGs."""
-from hashlib import sha256
+"""Time v3 R2 storage for full-resolution original JPEGs."""
+from base64 import b64encode
+from contextlib import closing, contextmanager
+from functools import lru_cache
+from hashlib import md5, sha256
 import logging
 import os
 from pathlib import Path
 import re
 from shutil import copyfileobj
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-
-def storage_path(key):
-    if not re.fullmatch(r"[0-9a-f]{32}\.jpg", key):
-        raise ValueError("Invalid original JPEG storage key.")
-    root = os.environ.get("AWIM_ORIGINAL_IMAGE_DIR")
-    if not root or not Path(root).is_absolute():
-        raise ValueError("Configure AWIM_ORIGINAL_IMAGE_DIR as an absolute directory.")
-    return Path(root) / key
+import boto3
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+from dotenv import dotenv_values
 
 
-def content_sha256(source):
-    digest = sha256()
+logger = logging.getLogger(__name__)
+JPEG_CONTENT_TYPE = "image/jpeg"
+MAX_IMAGE_BYTES = 100 * 1024 * 1024
+STORAGE_ERRORS = (BotoCoreError, ClientError, OSError, ValueError)
+
+
+@lru_cache(maxsize=1)
+def clock_r2():
+    api_env = Path(__file__).resolve().parents[2] / "api" / ".env"
+    names = ("R2_BUCKET", "R2_ENDPOINT", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+    try:
+        defaults = dotenv_values(api_env)
+    except PermissionError:
+        defaults = {}
+    bucket, endpoint, account, access_key, secret = (os.environ.get(name) or defaults.get(name) for name in names)
+    if not endpoint and account:
+        endpoint = f"https://{account}.r2.cloudflarestorage.com"
+    if not all((bucket, endpoint, access_key, secret)):
+        raise ValueError("Configure the Time v3 R2 bucket, endpoint, and object read/write credentials.")
+    return bucket, boto3.client(
+        "s3", endpoint_url=endpoint, region_name="auto", aws_access_key_id=access_key,
+        aws_secret_access_key=secret, config=Config(
+            s3={"addressing_style": "path"}, connect_timeout=5, read_timeout=30,
+            retries={"total_max_attempts": 2, "mode": "standard"},
+            request_checksum_calculation="when_required", response_checksum_validation="when_required",
+        ),
+    )
+
+
+def content_hashes(source):
+    sha = sha256()
+    integrity = md5(usedforsecurity=False)
     with source.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
+            sha.update(chunk)
+            integrity.update(chunk)
+    return sha.hexdigest(), b64encode(integrity.digest()).decode("ascii")
 
 
-def store(source):
-    key = f"{uuid4().hex}.jpg"
-    destination = storage_path(key)
-    with source.open("rb") as input_stream, destination.open("xb") as output_stream:
-        try:
-            os.fchmod(output_stream.fileno(), 0o600)
-            copyfileobj(input_stream, output_stream)
-            output_stream.flush()
-            os.fsync(output_stream.fileno())
-        except OSError:
-            destination.unlink(missing_ok=True)
-            raise
-    return key
+def object_parameters(original):
+    bucket = original.get("R2Bucket")
+    key = original["StorageKey"]
+    if not bucket or not re.fullmatch(r"originals/[1-9][0-9]*/[0-9a-f]{32}\.jpg", key):
+        raise ValueError("Original JPEG has no valid R2 object link.")
+    return {"Bucket": bucket, "Key": key}
 
 
-def remove(key):
+def exists(original):
+    if not original.get("R2Bucket"):
+        return False
+    _, client = clock_r2()
     try:
-        storage_path(key).unlink(missing_ok=True)
-    except (ValueError, OSError):
-        logging.getLogger(__name__).exception("Could not remove unlinked original JPEG %s", key)
+        client.head_object(**object_parameters(original))
+        return True
+    except ClientError as error:
+        if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+            return False
+        raise
+
+
+def verify_object(client, object_ref, size, digest):
+    remote = client.head_object(**object_ref)
+    if checked_size(remote) != size or remote.get("Metadata", {}).get("sha256") != digest:
+        raise ValueError("R2 original JPEG verification failed.")
+
+
+def checked_size(remote):
+    size = remote.get("ContentLength", 0)
+    if not 0 < size <= MAX_IMAGE_BYTES or remote.get("ContentType") != JPEG_CONTENT_TYPE:
+        raise ValueError("R2 returned an invalid original JPEG.")
+    return size
+
+
+def store(source, photo_id, digest, checksum):
+    bucket, client = clock_r2()
+    original = {"R2Bucket": bucket, "StorageKey": f"originals/{photo_id}/{uuid4().hex}.jpg"}
+    object_ref = object_parameters(original)
+    size = source.stat().st_size
+    try:
+        with source.open("rb") as stream:
+            client.put_object(
+                **object_ref, Body=stream, ContentLength=size, ContentType=JPEG_CONTENT_TYPE,
+                ContentMD5=checksum, CacheControl="private, no-store", Metadata={"sha256": digest},
+            )
+        verify_object(client, object_ref, size, digest)
+    except STORAGE_ERRORS:
+        remove(original)
+        raise
+    return original
+
+
+def open_original(original):
+    _, client = clock_r2()
+    remote = client.get_object(**object_parameters(original))
+    stream = remote["Body"]
+    try:
+        return stream, checked_size(remote)
+    except ValueError:
+        stream.close()
+        raise
+
+
+@contextmanager
+def local_copy(original):
+    with TemporaryDirectory(prefix="awim-original-rescan-") as directory:
+        path = Path(directory) / "original.jpg"
+        stream, _ = open_original(original)
+        with closing(stream), path.open("wb") as destination:
+            copyfileobj(stream, destination, length=1024 * 1024)
+        yield path
+
+
+def remove(original):
+    try:
+        _, client = clock_r2()
+        client.delete_object(**object_parameters(original))
+    except STORAGE_ERRORS:
+        logger.exception("Could not remove unlinked original JPEG %s", original.get("StorageKey"))

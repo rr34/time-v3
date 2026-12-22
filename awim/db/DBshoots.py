@@ -165,17 +165,17 @@ def matching_original_image(cursor, photo_id, digest):
     return cursor.fetchone()
 
 
-def insert_original_image(cursor, photo_id, filename, storage_key, digest):
+def insert_original_image(cursor, photo_id, filename, bucket, storage_key, digest):
     cursor.execute("""
-INSERT INTO photo_original_images (PhotoID, Filename, StorageKey, ContentSha256)
-VALUES (?, ?, ?, ?)
-""", (photo_id, filename, storage_key, digest))
+INSERT INTO photo_original_images (PhotoID, Filename, R2Bucket, StorageKey, ContentSha256)
+VALUES (?, ?, ?, ?, ?)
+""", (photo_id, filename, bucket, storage_key, digest))
     return cursor.lastrowid
 
 
-def set_original_storage_key(cursor, photo_id, original_id, storage_key):
-    cursor.execute("UPDATE photo_original_images SET StorageKey = ? WHERE PhotoID = ? AND original_id = ?",
-                   (storage_key, photo_id, original_id))
+def set_original_storage(cursor, photo_id, original_id, bucket, storage_key):
+    cursor.execute("UPDATE photo_original_images SET R2Bucket = ?, StorageKey = ? WHERE PhotoID = ? AND original_id = ?",
+                   (bucket, storage_key, photo_id, original_id))
 
 
 def clear_original_image(cursor, photo_id, original_id):

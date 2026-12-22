@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from hmac import compare_digest
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/v1/shoots", tags=["AWIM capture"])
 locations_router = APIRouter(prefix="/v1/locations", tags=["AWIM capture"])
 calibrations_router = APIRouter(prefix="/v1/calibrations", tags=["AWIM calibration"])
 bearer = HTTPBearer(auto_error=False)
+logger = logging.getLogger(__name__)
 CalibrationId = Annotated[int, Field(gt=0, le=9007199254740991)]
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
 Frame = Annotated[str, Field(pattern=r"^[0-9]{1,12}$")]
@@ -652,7 +654,7 @@ def select_original_image(slug: Slug, photo_id: int, owner: Owner, image: Annota
             with Image.open(path, formats=["JPEG"]) as jpeg:
                 jpeg.verify()
             source = metadata_tools.read_source_metadata(path)
-            digest = original_images.content_sha256(path)
+            digest, checksum = original_images.content_hashes(path)
         except (ValueError, TypeError, OSError, DecompressionBombError) as error:
             raise HTTPException(422, f"Unable to read the original JPEG: {error}") from None
         with DBshoots.transaction() as cursor:
@@ -664,26 +666,27 @@ def select_original_image(slug: Slug, photo_id: int, owner: Owner, image: Annota
                 archive = metadata_tools.archive_source_metadata(source, filename)
             except (ValueError, TypeError) as error:
                 raise HTTPException(422, f"Unable to archive image metadata: {error}") from None
-            new_key = None
+            stored = None
             try:
-                if not previous or not original_images.storage_path(previous["StorageKey"]).is_file():
-                    new_key = original_images.store(path)
-            except (ValueError, OSError):
-                raise HTTPException(503, "AWIM original JPEG storage is unavailable") from None
+                if not previous or not original_images.exists(previous):
+                    stored = original_images.store(path, photo_id, digest, checksum)
+            except original_images.STORAGE_ERRORS as error:
+                raise original_storage_error("upload", error) from None
             try:
                 if previous:
                     original_id = previous["original_id"]
-                    if new_key:
-                        DBshoots.set_original_storage_key(cursor, photo_id, original_id, new_key)
+                    if stored:
+                        DBshoots.set_original_storage(cursor, photo_id, original_id, stored["R2Bucket"], stored["StorageKey"])
                 else:
-                    original_id = DBshoots.insert_original_image(cursor, photo_id, filename, new_key, digest)
+                    original_id = DBshoots.insert_original_image(
+                        cursor, photo_id, filename, stored["R2Bucket"], stored["StorageKey"], digest,
+                    )
                 save_metadata_layer(cursor, photo, archive, original_id=original_id)
                 return metadata_scan_response(require_recorded_photo(cursor, group_id, photo_id), source)
             except Exception:
-                if new_key:
-                    original_images.remove(new_key)
+                if stored:
+                    original_images.remove(stored)
                 raise
-
 
 @router.get("/{slug}/photos/{photo_id}/original-images/{original_id}")
 def download_original_image(slug: Slug, photo_id: int, original_id: int, owner: Owner):
@@ -692,13 +695,13 @@ def download_original_image(slug: Slug, photo_id: int, original_id: int, owner: 
         require_recorded_photo(cursor, group_id, photo_id)
         original = require_original_image(cursor, photo_id, original_id)
         try:
-            stream = original_images.storage_path(original["StorageKey"]).open("rb")
-        except (ValueError, OSError):
-            raise HTTPException(503, "AWIM original JPEG storage is unavailable") from None
+            stream, size = original_images.open_original(original)
+        except original_images.STORAGE_ERRORS as error:
+            raise original_storage_error("download", error) from None
     return StreamingResponse(
         iter(lambda: stream.read(1024 * 1024), b""), media_type="image/jpeg", background=BackgroundTask(stream.close),
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(original['Filename'], safe='')}",
-                 "Content-Length": str(os.fstat(stream.fileno()).st_size), "Cache-Control": "private, no-store"},
+                 "Content-Length": str(size), "Cache-Control": "private, no-store"},
     )
 
 
@@ -712,8 +715,8 @@ def clear_original_image(slug: Slug, photo_id: int, original_id: int, owner: Own
             DBshoots.clear_original_image(cursor, photo_id, original_id)
             save_metadata_layer(cursor, photo, None, original_id=original_id)
         result = photo_response(require_recorded_photo(cursor, group_id, photo_id))
-    if original:
-        original_images.remove(original["StorageKey"])
+    if original and original.get("R2Bucket"):
+        original_images.remove(original)
     return result
 
 
@@ -722,6 +725,12 @@ def require_original_image(cursor, photo_id, original_id):
     if original is None:
         raise HTTPException(404, "No original JPEG is attached")
     return original
+
+
+def original_storage_error(operation, error):
+    reason = str(error) if isinstance(error, ValueError) else type(error).__name__
+    logger.warning("AWIM original JPEG %s failed: %s", operation, reason)
+    return HTTPException(503, "AWIM original JPEG R2 storage is unavailable")
 
 
 class OriginalMetadataScan(BaseModel):
@@ -735,10 +744,14 @@ def rescan_original_metadata(slug: Slug, photo_id: int, original_id: int, owner:
         photo = require_recorded_photo(cursor, group_id, photo_id)
         original = require_original_image(cursor, photo_id, original_id)
         try:
-            source = metadata_tools.read_source_metadata(original_images.storage_path(original["StorageKey"]))
-            archive = metadata_tools.archive_source_metadata(source, original["Filename"])
-        except (ValueError, TypeError, OSError) as error:
-            raise HTTPException(422, f"Unable to re-scan the original JPEG: {error}") from None
+            with original_images.local_copy(original) as path:
+                try:
+                    source = metadata_tools.read_source_metadata(path)
+                    archive = metadata_tools.archive_source_metadata(source, original["Filename"])
+                except (ValueError, TypeError, OSError) as error:
+                    raise HTTPException(422, f"Unable to re-scan the original JPEG: {error}") from None
+        except original_images.STORAGE_ERRORS as error:
+            raise original_storage_error("re-scan", error) from None
         if payload.replaceSourceMetadata or not metadata_tools.source_archive_has_image(
             photo.get("SourceImageMetadata"), original_id=original_id,
         ):
