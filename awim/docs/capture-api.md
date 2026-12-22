@@ -106,21 +106,26 @@ the measurement fields directly and edits an unfinished record. The public `/ope
 
 ## Upload and review
 
-1. Save a camera calibration for the batch. Keep the finished HDR image in the
-   Agent's upload storage and retain its
-   original filename. POST `{"filename":"_NL16381-HDR.png"}` to
+1. Keep the finished HDR image in Agent's upload storage and retain its
+   original filename. For a filename suggestion, POST `{"filename":"_NL16381-HDR.png"}` to
    `/v1/shoots/{slug}/match`. AWIM parses the batch format and checks the
    frame range. Responses include `matched`, `ambiguous`, or `unmatched`
    and the candidate records. Route ambiguous and unmatched results to review.
-2. Once selected, POST multipart form data to
-   `/v1/shoots/{slug}/photos/{photoId}/finalize`. Send the original file as
-   `image`. Include `confirm_match=true` after manual review if AWIM cannot
-   match that photo uniquely. If the image lacks a usable camera timestamp,
+2. When the user confirms an image, PUT `{"fileId":684,"filename":"_NL16381-HDR.png"}`
+   to `/v1/shoots/{slug}/photos/{photoId}/image`. This saves `selectedImage` on
+   the photo independently of the filename suggestion and calibration. The
+   same route can replace the selection before finalization. Use DELETE on
+   that route to remove the selection while keeping the file in Agent.
+3. Save a camera calibration for the batch and POST multipart form data to
+   `/v1/shoots/{slug}/photos/{photoId}/finalize`. Send the stored file as
+   `image` and include its `file_id` when the photo has a saved image selection.
+   For older captures without a saved selection, send `confirm_match=true`
+   after manual review if AWIM cannot match that photo uniquely. If the image lacks a usable camera timestamp,
    send the reviewed camera capture time as `camera_capture_utc`. Local camera
    timestamps without an embedded offset use the saved `TZOffset` before AWIM
    subtracts `CamTimeError`. The phone
    timestamp stays separate and does not drive matching or calculations.
-3. AWIM loads the batch's saved calibration from the database and checks
+4. AWIM loads the batch's saved calibration from the database and checks
    that the finished image matches its frame. Clients may send the batch's
    `calibration_id` to guard against concurrent changes. AWIM saves the photo's
    tag and calibration ID together and returns `photoId`, `basename`,
@@ -129,6 +134,15 @@ the measurement fields directly and edits an unfinished record. The public `/ope
    stem from the planned candidates.
    Finalization accepts PNG and JPEG up to 100 MiB and uses the image as
    supplied. It does not publish to a public clock or keep a copy of the image.
+
+To inspect azimuth and artifae before finalizing, POST multipart
+`image`, `file_id`, and `calibration_id` to
+`/v1/shoots/{slug}/photos/{photoId}/preview-angles` after saving the image and
+batch calibration. The preview uses the saved measurements and the same lens
+and azimuth/artifae calculations as finalization. It returns `center` as
+`[azimuth, artifae]` and a 7×7 `grid` of `{x, y, azArt}` samples. Image
+positions are fractions measured from the top left. This operation does not
+write a tag or require the capture timestamp.
 
 If capture returns HTTP 503, check the server token configuration.
 

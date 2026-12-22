@@ -468,12 +468,7 @@ def _photo_coordinates(photo, latitude_column, longitude_column):
 	return coordinates
 
 
-def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False, require_matching_frame=False):
-	# AWIMtag_dictionary['Location'] = [40.298648, -83.055772] # Time v3 Technology shop default for now.
-	# tz = 'US/Eastern'
-	metadata_dict = metadata_tools.get_metadata(image_path)
-	AWIMtag_dictionary = awimlib.generate_empty_AWIMtag_dictionary()
-	dev_dict = {}
+def _photo_image_dimensions(image_path, cam_AWIMtag_dictionary, require_matching_frame):
 	with PIL.Image.open(image_path) as image:
 		image_dimensions = list(image.size)
 
@@ -482,42 +477,14 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 		ref_width, ref_height = cam_AWIMtag_dictionary['awim Ref Image Size in Pixels']
 		if abs(width * ref_height - height * ref_width) > max(width, height, ref_width, ref_height):
 			raise ValueError('The image aspect ratio differs from the selected calibration.')
+	return image_dimensions
 
 
-	AWIMtag_dictionary['awim Location Coordinates'] = list(
-		_photo_coordinates(photoshoot_dictionary, 'Latitude', 'Longitude')
-	)
-	AWIMtag_dictionary['awim Location Coordinates Source'] = 'Photoshoot Data'
-
-	for tag_field, column in (
-		('awim Location MSL', 'PhotoMSL'),
-		('awim Location Terrain Elevation', 'TerrainElevation'),
-		('awim Location AGL', 'PhotoAGL'),
-	):
-		value = photoshoot_dictionary[column]
-		AWIMtag_dictionary[tag_field] = float(value) if value is not None else None
-		AWIMtag_dictionary[f'{tag_field} Source'] = 'Photoshoot Data'
-	AWIMtag_dictionary['awim Location AGL Description'] = photoshoot_dictionary['PhotoAGLDescription']
-
-	if capture_moment is None:
-		datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(
-			metadata_dict, tz_offset_hours=photoshoot_dictionary.get('TZOffset'),
-		)
-		if not datetime_str:
-			raise ValueError('The image has no capture timestamp. Supply the reviewed camera capture time.')
-		if require_capture_utc and 'probably not UTC' in datetime_source:
-			raise ValueError('The image time has no UTC offset. Supply the reviewed camera capture time.')
-		camtime_adjustment = photoshoot_dictionary['CamTimeError'] or 0
-		datetime_str = formatters.adjust_datetime_byseconds(datetime_str, camtime_adjustment)
-	else:
-		datetime_str, datetime_source = capture_moment, 'Reviewed camera capture time'
-
-	AWIMtag_dictionary['awim Capture Moment'] = datetime_str
-	AWIMtag_dictionary['awim Capture Moment Source'] = datetime_source
-
+def _photo_angle_geometry(cam_AWIMtag_dictionary, photoshoot_dictionary, image_dimensions, dev_dict):
+	AWIMtag_dictionary = {}
 	AWIMtag_dictionary['awim Models Type'] = cam_AWIMtag_dictionary['awim Models Type']
 
-	ref_px, img_grid_pxs = awimlib.get_ref_px_sixths_grid(image_path, 'center, get from image')
+	ref_px, img_grid_pxs = awimlib.get_ref_px_sixths_grid(None, 'center, get from image', image_size=image_dimensions)
 	AWIMtag_dictionary['awim Ref Pixel'] = ref_px
 
 	AWIMtag_dictionary['awim Ref Image Size in Pixels'] = cam_AWIMtag_dictionary['awim Ref Image Size in Pixels']
@@ -605,6 +572,63 @@ def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photosh
 
 	grid_azarts = awimlib.xyangs_to_azarts(AWIMtag_dictionary, grid_angs)
 	AWIMtag_dictionary['awim Grid Azimuth Artifae'] = grid_azarts.tolist()
+
+	return AWIMtag_dictionary
+
+
+def preview_photo_angles(image_path, calibration, photo):
+	width, height = _photo_image_dimensions(image_path, calibration, require_matching_frame=True)
+	tag = formatters.round_AWIMtag(_photo_angle_geometry(calibration, photo, (width, height), {}))
+	return {
+		"center": tag['awim Ref Pixel Azimuth Artifae'],
+		"grid": [
+			{"x": 0.5 + x / width, "y": 0.5 - y / height, "azArt": angles}
+			for (x, y), angles in zip(tag['awim Grid Pixels'], tag['awim Grid Azimuth Artifae'], strict=True)
+		],
+	}
+
+
+def generate_tag_from_exif_plus_misc(image_path, cam_AWIMtag_dictionary, photoshoot_dictionary, capture_moment=None, *, require_capture_utc=False, require_matching_frame=False):
+	# AWIMtag_dictionary['Location'] = [40.298648, -83.055772] # Time v3 Technology shop default for now.
+	# tz = 'US/Eastern'
+	metadata_dict = metadata_tools.get_metadata(image_path)
+	AWIMtag_dictionary = awimlib.generate_empty_AWIMtag_dictionary()
+	dev_dict = {}
+	image_dimensions = _photo_image_dimensions(image_path, cam_AWIMtag_dictionary, require_matching_frame)
+
+	AWIMtag_dictionary['awim Location Coordinates'] = list(
+		_photo_coordinates(photoshoot_dictionary, 'Latitude', 'Longitude')
+	)
+	AWIMtag_dictionary['awim Location Coordinates Source'] = 'Photoshoot Data'
+
+	for tag_field, column in (
+		('awim Location MSL', 'PhotoMSL'),
+		('awim Location Terrain Elevation', 'TerrainElevation'),
+		('awim Location AGL', 'PhotoAGL'),
+	):
+		value = photoshoot_dictionary[column]
+		AWIMtag_dictionary[tag_field] = float(value) if value is not None else None
+		AWIMtag_dictionary[f'{tag_field} Source'] = 'Photoshoot Data'
+	AWIMtag_dictionary['awim Location AGL Description'] = photoshoot_dictionary['PhotoAGLDescription']
+
+	if capture_moment is None:
+		datetime_str, datetime_source = metadata_tools.capture_moment_from_metadata(
+			metadata_dict, tz_offset_hours=photoshoot_dictionary.get('TZOffset'),
+		)
+		if not datetime_str:
+			raise ValueError('The image has no capture timestamp. Supply the reviewed camera capture time.')
+		if require_capture_utc and 'probably not UTC' in datetime_source:
+			raise ValueError('The image time has no UTC offset. Supply the reviewed camera capture time.')
+		camtime_adjustment = photoshoot_dictionary['CamTimeError'] or 0
+		datetime_str = formatters.adjust_datetime_byseconds(datetime_str, camtime_adjustment)
+	else:
+		datetime_str, datetime_source = capture_moment, 'Reviewed camera capture time'
+
+	AWIMtag_dictionary['awim Capture Moment'] = datetime_str
+	AWIMtag_dictionary['awim Capture Moment Source'] = datetime_source
+
+	AWIMtag_dictionary.update(_photo_angle_geometry(cam_AWIMtag_dictionary, photoshoot_dictionary, image_dimensions, dev_dict))
+	grid_azarts = np.asarray(AWIMtag_dictionary['awim Grid Azimuth Artifae'])
 
 	image_moment = AWIMtag_dictionary['awim Capture Moment']
 	image_location = AWIMtag_dictionary['awim Location Coordinates']

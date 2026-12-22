@@ -1,4 +1,5 @@
 """Authenticated AWIM capture and review for the Time V3 Agent backend."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from hmac import compare_digest
@@ -236,6 +237,10 @@ class Match(CaptureModel):
     filename: Annotated[str, Field(min_length=1, max_length=255)]
 
 
+class SelectedImage(Match):
+    fileId: Annotated[int, Field(gt=0, le=9007199254740991)]
+
+
 def require_shoot(cursor, owner, slug, lock=False):
     shoot = DBshoots.get_shoot(cursor, owner, slug, lock)
     if shoot is None:
@@ -274,9 +279,11 @@ def shoot_response(shoot, rows):
 
 def photo_response(row):
     timestamp = row["MomentPhoneRecorded"].replace(tzinfo=timezone.utc)
+    reference = json.loads(row["CameraReference"])
+    selected_image = reference.pop("selectedImage", None)
     return {
         "photoId": row["photo_id"], "requestId": row["CaptureRequestID"],
-        "recordedAtUtc": timestamp, "cameraReference": json.loads(row["CameraReference"]),
+        "recordedAtUtc": timestamp, "cameraReference": reference, "selectedImage": selected_image,
         "basename": row["Basename"], "uploadedFilename": row["UploadedFilename"],
         "calibrationId": row["CameraCalibrationID"],
         "measurements": {field: row.get(field) for field in Measurements.model_fields},
@@ -480,7 +487,8 @@ def match_candidates(shoot, rows, filename):
     stem = image_stem(filename)
     current_format = filename_format(shoot)
     photos = [photo_response(row) for row in rows]
-    uploaded = [photo for photo in photos if photo["uploadedFilename"] == filename]
+    uploaded = [photo for photo in photos if photo["uploadedFilename"] == filename
+                or (photo["selectedImage"] or {}).get("filename") == filename]
     if uploaded:
         return uploaded
     candidates = []
@@ -510,12 +518,108 @@ def match_upload(slug: Slug, payload: Match, owner: Owner):
     return {"status": status, "candidates": candidates}
 
 
+def require_available_image(rows, photo_id, filename, file_id):
+    for row in rows:
+        if row["photo_id"] == photo_id:
+            continue
+        selected = json.loads(row["CameraReference"]).get("selectedImage")
+        if row["UploadedFilename"] == filename or (selected and (
+            selected["filename"] == filename or selected["fileId"] == file_id
+        )):
+            raise HTTPException(409, "Image already assigned to another photo in this batch")
+
+
+@router.put("/{slug}/photos/{photo_id}/image")
+def select_photo_image(slug: Slug, photo_id: int, payload: SelectedImage, owner: Owner):
+    image_stem(payload.filename)
+    return save_photo_selection(slug, photo_id, owner, payload)
+
+
+@router.delete("/{slug}/photos/{photo_id}/image")
+def clear_photo_image(slug: Slug, photo_id: int, owner: Owner):
+    return save_photo_selection(slug, photo_id, owner, None)
+
+
+def save_photo_selection(slug, photo_id, owner, payload):
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug, lock=True)
+        group_id = shoot["GroupID"]
+        photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
+        if photo is None or not photo["CaptureRequestID"]:
+            raise HTTPException(404, "Captured photo not found")
+        if photo["Basename"]:
+            raise HTTPException(409, "Photo has already been finalized")
+        if payload is None:
+            DBshoots.clear_selected_image(cursor, photo_id)
+        else:
+            require_available_image(DBshoots.photos(cursor, group_id), photo_id, payload.filename, payload.fileId)
+            DBshoots.set_selected_image(cursor, photo_id, payload.model_dump())
+        return photo_response(DBshoots.photo_for_tagging(cursor, group_id, photo_id))
+
+
+@contextmanager
+def local_capture_image(image):
+    if image.size is not None and image.size > 100 * 1024 * 1024:
+        raise HTTPException(413, "Image exceeds 100 MiB")
+    with TemporaryDirectory(prefix="awim-capture-") as directory:
+        path = Path(directory) / ("upload" + Path(image.filename).suffix.lower())
+        with path.open("wb") as output:
+            size = 0
+            while chunk := image.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > 100 * 1024 * 1024:
+                    raise HTTPException(413, "Image exceeds 100 MiB")
+                output.write(chunk)
+        yield path
+
+
+def require_batch_calibration(cursor, shoot, owner, calibration_id):
+    batch_calibration_id = shoot["CameraCalibrationID"]
+    if batch_calibration_id is None:
+        raise HTTPException(409, "Select and save a camera calibration for this batch before reviewing angles or finalizing")
+    if calibration_id is not None and calibration_id != batch_calibration_id:
+        raise HTTPException(409, "The batch calibration changed. Reopen the batch to review it before reviewing angles or finalizing.")
+    saved = DBsqlstatements.get_camera_calibration(cursor, camera_calibration_owner(owner), batch_calibration_id)
+    if saved is None:
+        raise HTTPException(404, "Camera calibration not found")
+    return batch_calibration_id, saved
+
+
+@router.post("/{slug}/photos/{photo_id}/preview-angles")
+def preview_photo_angles(
+    slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
+    calibration_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+    file_id: Annotated[int, Form(gt=0, le=9007199254740991)],
+):
+    filename = image.filename or ""
+    image_stem(filename)
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug, lock=True)
+        photo = DBshoots.photo_for_tagging(cursor, shoot["GroupID"], photo_id)
+        if photo is None or not photo["CaptureRequestID"]:
+            raise HTTPException(404, "Captured photo not found")
+        selection = json.loads(photo["CameraReference"]).get("selectedImage")
+        if selection != {"fileId": file_id, "filename": filename}:
+            raise HTTPException(409, "Choose and save the image for this capture before reviewing angles.")
+        if photo["Basename"]:
+            raise HTTPException(409, "Photo has already been finalized")
+        _, calibration = require_batch_calibration(cursor, shoot, owner, calibration_id)
+    with local_capture_image(image) as path:
+        try:
+            preview = camera.preview_photo_angles(path, json.loads(calibration["awimTag"]), photo)
+            json.dumps(preview, allow_nan=False)
+        except (ValueError, TypeError, KeyError, OSError, DecompressionBombError) as error:
+            raise HTTPException(422, f"Unable to preview photo angles: {error}") from None
+    return preview
+
+
 @router.post("/{slug}/photos/{photo_id}/finalize")
 def finalize_photo(
     slug: Slug, photo_id: int, owner: Owner, image: Annotated[UploadFile, File()],
     confirm_match: Annotated[bool, Form()] = False,
     camera_capture_utc: Annotated[AwareDatetime | None, Form()] = None,
     calibration_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
+    file_id: Annotated[int | None, Form(gt=0, le=9007199254740991)] = None,
 ):
     filename = image.filename or ""
     stem = image_stem(filename)
@@ -525,6 +629,9 @@ def finalize_photo(
         photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
         if photo is None or not photo["CaptureRequestID"]:
             raise HTTPException(404, "Captured photo not found")
+        selection = json.loads(photo["CameraReference"]).get("selectedImage")
+        if selection and selection != {"fileId": file_id, "filename": filename}:
+            raise HTTPException(409, "The selected image changed. Reopen the batch to review it.")
         if photo["Basename"]:
             if photo["UploadedFilename"] == filename:
                 return {
@@ -532,30 +639,14 @@ def finalize_photo(
                     "awimTag": json.loads(photo["awimTag"]), "calibrationId": photo["CameraCalibrationID"],
                 }
             raise HTTPException(409, "Photo already finalized using another image")
-        batch_calibration_id = shoot["CameraCalibrationID"]
-        if batch_calibration_id is None:
-            raise HTTPException(409, "Select and save a camera calibration for this batch before finalizing")
-        if calibration_id is not None and calibration_id != batch_calibration_id:
-            raise HTTPException(409, "The batch calibration changed. Reopen the batch to review it before finalizing.")
-        saved = DBsqlstatements.get_camera_calibration(cursor, camera_calibration_owner(owner), batch_calibration_id)
-        if saved is None:
-            raise HTTPException(404, "Camera calibration not found")
-        candidates = match_candidates(shoot, DBshoots.photos(cursor, group_id), filename)
-        if any(candidate["basename"] for candidate in candidates):
-            raise HTTPException(409, "Image already assigned to another photo")
-        if not confirm_match and [candidate["photoId"] for candidate in candidates] != [photo_id]:
-            raise HTTPException(409, "Review the match and explicitly confirm the photo")
-        if image.size is not None and image.size > 100 * 1024 * 1024:
-            raise HTTPException(413, "Image exceeds 100 MiB")
-        with TemporaryDirectory(prefix="awim-capture-") as directory:
-            path = Path(directory) / ("upload" + Path(image.filename).suffix.lower())
-            with path.open("wb") as output:
-                size = 0
-                while chunk := image.file.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > 100 * 1024 * 1024:
-                        raise HTTPException(413, "Image exceeds 100 MiB")
-                    output.write(chunk)
+        batch_calibration_id, saved = require_batch_calibration(cursor, shoot, owner, calibration_id)
+        rows = DBshoots.photos(cursor, group_id)
+        require_available_image(rows, photo_id, filename, file_id)
+        if not selection and not confirm_match:
+            candidates = match_candidates(shoot, rows, filename)
+            if [candidate["photoId"] for candidate in candidates] != [photo_id]:
+                raise HTTPException(409, "Review the match and explicitly confirm the photo")
+        with local_capture_image(image) as path:
             if not photo["SiteName"]:
                 raise HTTPException(422, "SiteName is needed to generate the basename")
             reviewed_time = camera_capture_utc.astimezone(timezone.utc).isoformat(timespec="seconds").replace(

@@ -10,7 +10,10 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException, UploadFile
 from PIL import Image
 
-from shoot_api import DBshoots, DBsqlstatements, ShootPatch, finalize_photo, patch_shoot
+from shoot_api import (
+    DBshoots, DBsqlstatements, SelectedImage, ShootPatch, clear_photo_image, finalize_photo,
+    match_candidates, patch_shoot, preview_photo_angles, select_photo_image,
+)
 
 
 class BatchCalibrationTest(unittest.TestCase):
@@ -23,6 +26,9 @@ class BatchCalibrationTest(unittest.TestCase):
         }
         self.photo = {
             'photo_id': 9, 'CaptureRequestID': 'request', 'Basename': None, 'CameraCalibrationID': None,
+            'CameraReference': json.dumps({'firstFrameId': '0005', 'lastFrameId': '0005'}),
+            'UploadedFilename': None, 'MomentPhoneRecorded': datetime(2025, 6, 1, 2),
+            'LocationID': None, 'DistanceFromCenter': None,
             'SiteName': 'Town', 'Latitude': 40, 'Longitude': -83, 'PhotoMSL': 200, 'PhotoAGL': 5,
             'TerrainElevation': 195, 'PhotoAGLDescription': None, 'AzSource': 'direct from user',
             'ArtSource': 'direct from user', 'Azimuth': 180, 'Artifae': 10,
@@ -58,6 +64,48 @@ class BatchCalibrationTest(unittest.TestCase):
         with self.assertRaises(HTTPException) as rejected:
             patch_shoot('night-sky', ShootPatch(calibrationId=21), '43')
         self.assertEqual(rejected.exception.status_code, 404)
+
+    def test_manual_selection_is_saved_before_calibration_and_used_for_finalization(self):
+        selection = SelectedImage(fileId=684, filename='0001.jpg')
+        self.assertEqual(match_candidates(self.shoot, [self.photo], selection.filename), [])
+
+        def save_selection(cursor, photo_id, image):
+            reference = json.loads(self.photo['CameraReference'])
+            reference['selectedImage'] = image
+            self.photo['CameraReference'] = json.dumps(reference)
+
+        with patch.object(DBshoots, 'set_selected_image', side_effect=save_selection):
+            result = select_photo_image('night-sky', 9, selection, '42')
+        self.assertEqual(result['selectedImage'], selection.model_dump())
+        self.assertEqual(result['cameraReference']['firstFrameId'], '0005')
+        self.assertEqual(match_candidates(self.shoot, [self.photo], selection.filename), [result])
+        with self.assertRaisesRegex(HTTPException, 'camera calibration'):
+            finalize_photo('night-sky', 9, '42', self.image(300, 200), file_id=684)
+        self.shoot['CameraCalibrationID'] = 21
+        with self.assertRaisesRegex(HTTPException, 'save the image'):
+            preview_photo_angles('night-sky', 9, '42', self.image(300, 200), calibration_id=21, file_id=685)
+        preview = preview_photo_angles('night-sky', 9, '42', self.image(300, 200), calibration_id=21, file_id=684)
+        self.assertEqual(preview['center'], [180, 10])
+        self.assertEqual(len(preview['grid']), 49)
+        self.assertEqual((preview['grid'][24]['x'], preview['grid'][24]['y']), (0.5, 0.5))
+        self.assertLess(preview['grid'][0]['x'], 0.01)
+        self.assertLess(preview['grid'][0]['y'], 0.01)
+        self.assertGreater(preview['grid'][-1]['x'], 0.99)
+        self.assertGreater(preview['grid'][-1]['y'], 0.99)
+        self.cursor.execute.assert_not_called()
+        with self.assertRaisesRegex(HTTPException, 'selected image changed'):
+            finalize_photo('night-sky', 9, '42', self.image(300, 200), file_id=685)
+        with patch('shoot_api.camera.astropytools.AzArts_to_RADecs', side_effect=lambda location, moment, grid: grid):
+            tagged = finalize_photo(
+                'night-sky', 9, '42', self.image(300, 200), file_id=684,
+                camera_capture_utc=datetime(2025, 6, 1, 2, tzinfo=timezone.utc),
+            )
+        self.assertEqual(tagged['uploadedFilename'], selection.filename)
+        self.assertEqual(preview['center'], tagged['awimTag']['awim Ref Pixel Azimuth Artifae'])
+        self.assertEqual([point['azArt'] for point in preview['grid']], tagged['awimTag']['awim Grid Azimuth Artifae'])
+        self.photo['Basename'] = tagged['basename']
+        with self.assertRaisesRegex(HTTPException, 'already been finalized'):
+            clear_photo_image('night-sky', 9, '42')
 
     def test_finalization_uses_batch_calibration_and_records_it_with_the_tag(self):
         reviewed_time = datetime(2025, 6, 1, 2, tzinfo=timezone.utc)

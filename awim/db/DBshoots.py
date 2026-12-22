@@ -126,3 +126,19 @@ FROM photos_groups_join pg JOIN photos_awim p ON p.photo_id = pg.PhotoID
 WHERE pg.GroupID = ? ORDER BY p.photo_id FOR UPDATE
 """, (group_id,))
     return cursor.fetchall()
+
+
+def set_selected_image(cursor, photo_id, selection):
+    cursor.execute("""
+UPDATE photos_awim
+SET CameraReference = JSON_COMPACT(JSON_SET(CameraReference, '$.selectedImage', JSON_EXTRACT(?, '$')))
+WHERE photo_id = ?
+""", (json.dumps(selection, ensure_ascii=False), photo_id))
+
+
+def clear_selected_image(cursor, photo_id):
+    cursor.execute("""
+UPDATE photos_awim
+SET CameraReference = JSON_COMPACT(JSON_REMOVE(CameraReference, '$.selectedImage'))
+WHERE photo_id = ?
+""", (photo_id,))
