@@ -1,7 +1,7 @@
-import { ReactNode, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { ClockImageVariant } from "../types/interfaces";
 import { formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/functions";
-import { selectClockImage } from "./clockImageSizing";
+import { useClockImage } from "./clockImageSizing";
 
 interface ClockScreenFrameProps {
   refWidth: number;
@@ -20,37 +20,7 @@ function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, Moment
   const frameTimestampMs = MomentsArray[frameIndex] ? Date.parse(MomentsArray[frameIndex]) : Number.NaN;
   const frameDateLabel = Number.isFinite(frameTimestampMs) ? formatIndustrialDate(frameTimestampMs, false) : "Unknown date";
   const gsTitleText = GSTitle?.trim();
-  const artworkRef = useRef<HTMLDivElement>(null);
-  const [display, setDisplay] = useState({ width: 0, height: 0, pixelRatio: 1 });
-  const hasVariants = Boolean(imageVariants?.length);
-
-  useLayoutEffect(() => {
-    const artwork = artworkRef.current;
-    if (!artwork || !hasVariants) return;
-    const measure = () => {
-      const { width, height } = artwork.getBoundingClientRect();
-      const pixelRatio = window.devicePixelRatio || 1;
-      setDisplay(previous => previous.width === width && previous.height === height &&
-        previous.pixelRatio === pixelRatio ? previous : { width, height, pixelRatio });
-    };
-    let resolution: MediaQueryList;
-    const watchResolution = () => {
-      resolution?.removeEventListener("change", watchResolution);
-      measure();
-      resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
-      resolution.addEventListener("change", watchResolution);
-    };
-    watchResolution();
-    const observer = new ResizeObserver(measure);
-    observer.observe(artwork);
-    return () => {
-      observer.disconnect();
-      resolution.removeEventListener("change", watchResolution);
-    };
-  }, [hasVariants, refWidth, refHeight]);
-
-  const displayUrl = selectClockImage(imageSrc, imageVariants, refWidth, refHeight,
-    display.width, display.height, display.pixelRatio);
+  const { artworkRef, displayUrl } = useClockImage(imageSrc, imageVariants, refWidth, refHeight);
 
   return (
     <div className="aspect-container">

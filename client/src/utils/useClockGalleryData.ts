@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { BodiesDict, ImagesSet } from "../types/interfaces";
+import type { BodiesDict, ImagesSet } from "../types/interfaces";
+
+export type ClockGalleryStage = "photos" | "sky" | "ready";
 
 interface UseClockGalleryOptions {
   enabled?: boolean;
@@ -12,8 +14,8 @@ interface GroupQuery {
   tagFilters?: { TagsInclude: string[]; TagsExclude: string[] };
 }
 
-export function useClockGalleryData (
-  MomentsArray: string[],
+export function useClockGalleryData(
+  moments: string[],
   groupQuery: GroupQuery,
   MagRankAllMax: number,
   LatDecFilter: boolean,
@@ -23,94 +25,87 @@ export function useClockGalleryData (
   const [photoIds, setPhotoIds] = useState<string[]>([]);
   const [astroData, setAstroData] = useState<BodiesDict>({});
   const [bodiesInImages, setBodiesInImages] = useState<Record<string, BodiesDict>>({});
-  const [loading, setLoading] = useState(true);
+  const [stage, setStage] = useState<ClockGalleryStage>("photos");
+  const [error, setError] = useState(false);
 
-  const groupSlug = groupQuery.groupSlug ?? null;
-  const groupId = groupQuery.groupId ?? null;
-  const tagFilters = groupQuery.tagFilters;
+  const { groupSlug, groupId, tagFilters } = groupQuery;
   const hasTags = Boolean(tagFilters?.TagsInclude.length || tagFilters?.TagsExclude.length);
-  const groupKey = groupSlug ? `slug:${groupSlug}` : (groupId ?? "none");
-  const momentsArrayKey = MomentsArray.join(',');
   const { enabled = true, imagesSetOverride } = options;
-  const imagesSetOverrideKey = imagesSetOverride ? Object.keys(imagesSetOverride).join(',') : '';
 
   useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
     const fetchClockImageData = async () => {
+      setError(false);
       try {
-        if (!enabled) return;
-        if (!groupSlug && !Number.isFinite(groupId) && !hasTags) {
-          setLoading(false);
-          return;
-        }
-        if (!MomentsArray.length) {
-          setLoading(false);
-          return;
-        }
-        setLoading(true);
-        let imagesSetLocal: ImagesSet | undefined = imagesSetOverride;
-        if (!imagesSetLocal || Object.keys(imagesSetLocal).length === 0) {
-          // Step 1: Fetch matching images
-          const group = groupSlug
-            ? { group_slug: groupSlug }
-            : (groupId === null ? {} : { group_id: groupId });
-          const body = { ...group, ...tagFilters, key_by: "photo_id" };
-          const imagesRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
-
-          if (!imagesRes.ok) {
-            const errText = await imagesRes.text();
-            throw new Error(`getimageslist/query failed (${imagesRes.status}): ${errText}`);
-          }
-
-          imagesSetLocal = await imagesRes.json(); // local variable
-        }
-
-        const resolvedImagesSet = imagesSetLocal ?? {};
-        setImagesSet(resolvedImagesSet);
-        setPhotoIds(Object.keys(resolvedImagesSet));
-
-        if (Object.keys(resolvedImagesSet).length === 0) {
+        if (!moments.length || (!groupSlug && !Number.isFinite(groupId) && !hasTags)) {
+          setImagesSet({});
+          setPhotoIds([]);
           setAstroData({});
           setBodiesInImages({});
-          setLoading(false);
           return;
         }
 
-        // Step 2: Fetch celestial data using the same images list
-        const celestialRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/awim/celestialinphotos`, {
+        setStage("photos");
+        let images = imagesSetOverride;
+        if (!images || !Object.keys(images).length) {
+          const group = groupSlug ? { group_slug: groupSlug } : (groupId == null ? {} : { group_id: groupId });
+          const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...group, ...tagFilters, key_by: "photo_id" }),
+            signal,
+          });
+          if (!response.ok) throw new Error(`getimageslist/query failed (${response.status}): ${await response.text()}`);
+          images = await response.json() as ImagesSet;
+        }
+
+        if (signal.aborted) return;
+        const ids = Object.keys(images);
+        setImagesSet(images);
+        setPhotoIds(ids);
+        if (!ids.length) {
+          setAstroData({});
+          setBodiesInImages({});
+          return;
+        }
+
+        setStage("sky");
+        const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/awim/celestialinphotos`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            awims_dict: Object.fromEntries(Object.entries(resolvedImagesSet)
-              .map(([photoId, { awimTag }]) => [photoId, { awimTag }])),
-            momentsarray: MomentsArray,
+            awims_dict: Object.fromEntries(Object.entries(images).map(([id, { awimTag }]) => [id, { awimTag }])),
+            momentsarray: moments,
             requestlist: ["stars", "sun", "moon", "planets"],
-            MagRankAllMax: MagRankAllMax,
-            LatDecFilter: LatDecFilter,
+            MagRankAllMax,
+            LatDecFilter,
           }),
+          signal,
         });
+        if (!response.ok) throw new Error(`celestialinphotos failed (${response.status}): ${await response.text()}`);
 
-        if (!celestialRes.ok) {
-          const errText = await celestialRes.text();
-          throw new Error(`celestialinphotos failed (${celestialRes.status}): ${errText}`);
+        const data = await response.json();
+        if (signal.aborted) return;
+        if (!data["astro dict"] || !data["bodies in images dicts"]) {
+          throw new Error(data.error || "Clock sky data was missing");
         }
-
-        const awimAPI_response = await celestialRes.json();
-        setAstroData(awimAPI_response["astro dict"]);
-        setBodiesInImages(awimAPI_response["bodies in images dicts"]);
-
-        setLoading(false);
+        setAstroData(data["astro dict"]);
+        setBodiesInImages(data["bodies in images dicts"]);
       } catch (err) {
+        if (signal.aborted) return;
         console.error("Error fetching clock image data:", err);
-        setLoading(false);
+        setError(true);
+      } finally {
+        if (!signal.aborted) setStage("ready");
       }
     };
 
     fetchClockImageData();
-  }, [groupKey, momentsArrayKey, enabled, imagesSetOverrideKey, groupId, groupSlug, tagFilters, hasTags]);
+    return () => controller.abort();
+  }, [moments, enabled, imagesSetOverride, groupId, groupSlug, tagFilters, hasTags, MagRankAllMax, LatDecFilter]);
 
-  return { loading, photoIds, imagesSet, astroData, bodiesInImages};
+  return { stage, error, photoIds, imagesSet, astroData, bodiesInImages };
 }

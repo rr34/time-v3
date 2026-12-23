@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useEffect } from "react";
 import type { CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -17,6 +17,8 @@ function App() {
   const [selectedScreen, setSelectedScreen] = useState<'screen' | 'strings' | 'glockenspiel'>('strings');
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [galleryIntroSeen, setGalleryIntroSeen] = useState(false);
+  const completeGalleryIntro = useCallback(() => setGalleryIntroSeen(true), []);
   const [gsCurrentIndex, setGsCurrentIndex] = useState(0);
   const [glockenspielRestartKey, setGlockenspielRestartKey] = useState(0);
 
@@ -90,15 +92,12 @@ function App() {
   const nowDaily = useIntervalTimestamp(24 * 60 * 60 * 1000) + addHours*1000*60*60; // update just daily
 
   const momentsarray_animation = useMemo(() => {
-    const momentscount: number = 20 + 1; // plus one makes the duration from the beginning to end match stepminutes times the first number.
-    const stepsbefore: number = 10;
-    const stepminutes: number = 3; // 3 minutes is twenty steps per hour.
-    const arr: string[] = [];
-    for (let i = -stepsbefore; i < momentscount - stepsbefore; i++) {
-      const idate = new Date(now15Min + i * stepminutes*1000*60);
-      arr.push(idate.toISOString());
-    }
-    return arr;
+    // The nightly sky cache is sampled every three minutes on the UTC grid.
+    const stepMs = 3 * 60 * 1000;
+    const center = Math.round(now15Min / stepMs) * stepMs;
+    return Array.from({ length: 21 }, (_, index) =>
+      new Date(center + (index - 10) * stepMs).toISOString()
+    );
   }, [now15Min])
  
   const momentsarray_details = useMemo(() => {
@@ -245,7 +244,7 @@ function App() {
     };
   }, [selectedScreen, glockenspielType, nowDaily, tagFilters]);
 
-  const { loading, photoIds, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
+  const { stage, error, photoIds, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
     momentsarray_animation,
     groupQuery,
     MagRankAllMax,
@@ -255,7 +254,8 @@ function App() {
   const gsPhotoIds = useMemo(() => Object.keys(gsImagesSet), [gsImagesSet]);
   const gsEnabled = selectedScreen === 'glockenspiel' && glockenspielMoments.length > 0;
   const {
-    loading: gsLoading,
+    stage: gsStage,
+    error: gsError,
     astroData: gsAstroData,
     bodiesInImages: gsBodiesInImages,
   } = useClockGalleryData(
@@ -395,7 +395,8 @@ function App() {
                           ? <p>No glockenspiel data yet.</p>
                           : <ClockGallery
                               key={`glockenspiel-${glockenspielRestartKey}`}
-                              loading={gsLoading}
+                              stage={gsStage}
+                              error={gsError}
                               MomentsArray={glockenspielMoments}
                               photoIds={gsPhotoIds}
                               imagesSet={gsImagesSet}
@@ -411,7 +412,9 @@ function App() {
                             />
                   )
                 : <ClockGallery
-                    loading={loading}
+                    key={groupSlug ?? groupId ?? "gallery"}
+                    stage={stage}
+                    error={error}
                     MomentsArray={momentsarray_animation}
                     photoIds={photoIds}
                     imagesSet={imagesSet}
@@ -422,6 +425,8 @@ function App() {
                     frameDuration={frameDuration}
                     currentIndex={currentIndex}
                     setCurrentIndex={setCurrentIndex}
+                    showIntro={!galleryIntroSeen}
+                    onIntroComplete={completeGalleryIntro}
                   />
           }
           {/* {

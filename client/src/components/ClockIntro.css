@@ -1,0 +1,175 @@
+.clock-gallery {
+  position: relative;
+}
+
+.clock-intro {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  color: #efe4d2;
+  transition: opacity var(--intro-handoff-ms) ease;
+}
+
+.clock-intro--handoff {
+  opacity: 0;
+}
+
+.clock-intro-header {
+  position: absolute;
+  z-index: 1;
+  top: clamp(1rem, 5dvh, 3rem);
+  left: clamp(1rem, 4vw, 4rem);
+  max-width: min(65vw, 30rem);
+  text-align: left;
+  text-shadow: 0 1px 5px #000;
+}
+
+.clock-intro-header h1 {
+  margin: 0;
+  font: normal clamp(1.65rem, 3.2vw, 3.5rem)/1.06 Georgia, serif;
+}
+
+.clock-intro-header h1 span {
+  display: block;
+  margin-top: 0.4em;
+  font: 600 0.52em/1.2 "Barlow Semi Condensed", system-ui, sans-serif;
+  letter-spacing: 0.065em;
+}
+
+.clock-intro-header p {
+  margin: 0.8rem 0 0;
+  color: #c4bfba;
+  font-size: clamp(0.75rem, 1.25vw, 1rem);
+}
+
+.clock-intro-controls {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1;
+  display: flex;
+  gap: 0.5rem;
+  pointer-events: auto;
+}
+
+.clock-intro-controls button {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #736859;
+  border-radius: 4px;
+  background: #181716;
+  color: #efe4d2;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.clock-intro-controls button[aria-pressed="true"] {
+  border-color: #e1b684;
+  color: #ffd099;
+}
+
+.clock-intro-controls button:focus-visible {
+  outline: 2px solid #ffd099;
+  outline-offset: 2px;
+}
+
+.clock-intro-photo {
+  opacity: 0;
+  transition: opacity var(--intro-foreground-ms) ease;
+}
+
+.clock-intro--foreground .clock-intro-photo {
+  opacity: var(--foreground-opacity, 0.7);
+}
+
+.clock-intro-grid {
+  stroke: #a0afc3;
+  stroke-opacity: 0.22;
+  stroke-width: 1;
+  fill: none;
+}
+
+.clock-intro-grid path {
+  vector-effect: non-scaling-stroke;
+}
+
+.clock-intro-grid--assembling {
+  animation: clock-intro-grid-out 450ms 1180ms ease forwards;
+}
+
+.clock-intro-sky {
+  animation: clock-intro-sky-in 450ms 1250ms ease forwards;
+}
+
+.clock-intro-svg text {
+  font-family: "Barlow Semi Condensed", system-ui, sans-serif;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-intro-register {
+  fill: #acbacd;
+  transform-box: fill-box;
+  animation: clock-intro-register-scroll 520ms linear both;
+}
+
+.clock-intro-coordinate {
+  fill: #f3d0a0;
+  animation-name: clock-intro-project;
+  animation-timing-function: cubic-bezier(0.35, 0, 0.25, 1);
+  animation-fill-mode: both;
+}
+
+.clock-intro-coordinate text {
+  paint-order: stroke fill;
+  stroke: #101010;
+  stroke-width: 0.12em;
+}
+
+.clock-intro-object {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: clock-intro-object-in 220ms ease-out both;
+}
+
+@keyframes clock-intro-register-scroll {
+  0% { opacity: 0; transform: translateY(0); }
+  20% { opacity: 0.8; }
+  77% { opacity: 0.8; }
+  100% { opacity: 0; transform: translateY(-78%); }
+}
+
+@keyframes clock-intro-project {
+  0% { opacity: 0; transform: translate(0, 0); }
+  18%, 49% { opacity: 1; transform: translate(0, 0); }
+  83% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(var(--target-x), var(--target-y)) scale(0.05); }
+}
+
+@keyframes clock-intro-object-in {
+  from { opacity: 0; transform: scale(0.35); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes clock-intro-grid-out {
+  to { opacity: 0; }
+}
+
+@keyframes clock-intro-sky-in {
+  to { opacity: 1; }
+}
+
+@media (max-width: 42rem) {
+  .clock-intro-header {
+    top: auto;
+    bottom: 4rem;
+    max-width: calc(100% - 2rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clock-intro *,
+  .clock-intro {
+    animation: none;
+    transition: none;
+  }
+}
