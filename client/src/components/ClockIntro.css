@@ -24,6 +24,15 @@
   text-shadow: 0 1px 5px #000;
 }
 
+.clock-intro-header::before {
+  position: absolute;
+  z-index: -1;
+  inset: -0.85rem -2.6rem -0.85rem -0.85rem;
+  background: linear-gradient(90deg, #101010f5 80%, transparent);
+  filter: blur(6px);
+  content: "";
+}
+
 .clock-intro-header h1 {
   margin: 0;
   font: normal clamp(1.65rem, 3.2vw, 3.5rem)/1.06 Georgia, serif;
@@ -81,6 +90,65 @@
   opacity: var(--foreground-opacity, 0.7);
 }
 
+.clock-intro-data {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(1rem, 4vw, 4rem);
+  padding-inline: clamp(1rem, 3vw, 3rem);
+  overflow: hidden;
+  color: #acbfd2;
+  font: 600 clamp(0.83rem, 1.15vw, 1.1rem)/1.25 "Barlow Semi Condensed", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  animation: clock-intro-data-in 250ms 350ms ease both;
+}
+
+.clock-intro-data--sky {
+  animation: clock-intro-data-out var(--intro-scroll-ms) linear both;
+}
+
+.clock-intro-data-track {
+  animation: clock-intro-data-scroll 5.2s linear infinite;
+}
+
+.clock-intro-data-column:nth-child(2) .clock-intro-data-track {
+  animation-delay: -480ms;
+}
+
+.clock-intro-data-column:nth-child(3) .clock-intro-data-track {
+  animation-delay: -930ms;
+}
+
+.clock-intro-data--sky .clock-intro-data-track {
+  animation-duration: 2.3s;
+}
+
+.clock-intro-data-block {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  min-height: 100dvh;
+}
+
+.clock-intro-data-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.65rem;
+  padding-block: 0.12rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.clock-intro-data-row span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clock-intro-data-row span:last-child {
+  color: #dfd4c2;
+}
+
 .clock-intro-grid {
   stroke: #a0afc3;
   stroke-opacity: 0.22;
@@ -93,23 +161,17 @@
 }
 
 .clock-intro-grid--assembling {
-  animation: clock-intro-grid-out 450ms 1180ms ease forwards;
+  animation: clock-intro-grid-out 450ms var(--intro-sky-start) ease forwards;
 }
 
 .clock-intro-sky {
-  animation: clock-intro-sky-in 450ms 1250ms ease forwards;
+  animation: clock-intro-sky-in 450ms var(--intro-sky-start) ease forwards;
 }
 
 .clock-intro-svg text {
   font-family: "Barlow Semi Condensed", system-ui, sans-serif;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-}
-
-.clock-intro-register {
-  fill: #acbacd;
-  transform-box: fill-box;
-  animation: clock-intro-register-scroll 520ms linear both;
 }
 
 .clock-intro-coordinate {
@@ -131,11 +193,18 @@
   animation: clock-intro-object-in 220ms ease-out both;
 }
 
-@keyframes clock-intro-register-scroll {
-  0% { opacity: 0; transform: translateY(0); }
-  20% { opacity: 0.8; }
-  77% { opacity: 0.8; }
-  100% { opacity: 0; transform: translateY(-78%); }
+@keyframes clock-intro-data-in {
+  from { opacity: 0; }
+  to { opacity: 0.67; }
+}
+
+@keyframes clock-intro-data-out {
+  0%, 65% { opacity: 0.8; }
+  100% { opacity: 0; }
+}
+
+@keyframes clock-intro-data-scroll {
+  to { transform: translateY(-50%); }
 }
 
 @keyframes clock-intro-project {
@@ -158,11 +227,29 @@
   to { opacity: 1; }
 }
 
+@media (max-width: 58rem) {
+  .clock-intro-data {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .clock-intro-data-column:nth-child(3) {
+    display: none;
+  }
+}
+
 @media (max-width: 42rem) {
   .clock-intro-header {
     top: auto;
     bottom: 4rem;
     max-width: calc(100% - 2rem);
+  }
+
+  .clock-intro-data {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .clock-intro-data-column:nth-child(2) {
+    display: none;
   }
 }
 

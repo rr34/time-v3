@@ -58,6 +58,25 @@ cd awim
 python -m tv3clock.cache_runner
 ```
 
+### Run the local client against the live API
+
+Once per checkout, create `client/.env.live` with this line. Git ignores the file.
+
+```dotenv
+VITE_BACKEND_URL=/api
+```
+
+From the repository root, start Vite in live mode.
+
+```bash
+npm --prefix client run dev -- --mode live
+```
+
+Open the localhost URL printed by Vite. Add `?clock=your-slug` to open a
+specific clock. Vite forwards the clock data requests to `https://timev3.com`,
+so you can preview local UI changes without running the Node API, AWIM, or
+MariaDB locally.
+
 ## Production updates
 
 Run these commands as `nate` on `hwsrv-1263600`. The live checkout is

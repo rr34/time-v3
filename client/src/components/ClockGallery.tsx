@@ -60,7 +60,7 @@ function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroDa
         stage={stage}
         photo={photo}
         imageSrc={imageSrc}
-        moment={MomentsArray[0]}
+        moments={MomentsArray}
         astroData={astroData}
         bodies={bodiesInImages?.[photoId]}
         MagRankAllMax={MagRankAllMax}

@@ -11,7 +11,7 @@ interface ClockIntroProps {
   stage: ClockGalleryStage;
   photo?: ClockImage;
   imageSrc: string;
-  moment?: string;
+  moments: string[];
   astroData: BodiesDict;
   bodies?: BodiesDict;
   MagRankAllMax: number;
@@ -20,15 +20,47 @@ interface ClockIntroProps {
   onComplete: () => void;
 }
 
-const SCROLL_MS = 520;
-const PLACEMENT_MS = 540;
+const SCROLL_MS = 650;
+const PLACEMENT_MS = 700;
 const ROW_INTERVAL_MS = 85;
-const SKY_MS = 1700;
+const SKY_START_MS = SCROLL_MS + PLACEMENT_MS + 2 * ROW_INTERVAL_MS;
+const SKY_MS = SKY_START_MS + 450;
 const FOREGROUND_MS = 450;
 const HANDOFF_MS = 220;
 
 function formatAngle(angle?: number) {
   return angle != null && Number.isFinite(angle) ? `${angle.toFixed(2)}°` : "—";
+}
+
+function ClockIntroData({ rows, sky }: { rows: [string, string][]; sky: boolean }) {
+  if (!rows.length) return null;
+
+  return (
+    <div className={`clock-intro-data${sky ? " clock-intro-data--sky" : ""}`} aria-hidden="true">
+      {[0, 1, 2].map((column) => {
+        const columnRows = rows.filter((_, index) => index % 3 === column);
+        const source = columnRows.length ? columnRows : rows;
+        const scrollRows = Array.from({ length: Math.max(30, source.length) }, (_, index) => source[index % source.length]);
+
+        return (
+          <div className="clock-intro-data-column" key={column}>
+            <div className="clock-intro-data-track">
+              {[0, 1].map((copy) => (
+                <div className="clock-intro-data-block" key={copy}>
+                  {scrollRows.map(([name, value], index) => (
+                    <div className="clock-intro-data-row" key={index}>
+                      <span>{name}</span>
+                      <span>{value}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 // Use a sparse set of placements to cue the ear without sonifying the entire catalog.
@@ -54,7 +86,7 @@ function playNotes(audio: AudioContext, notes: { when: number; pitch: number; pa
   return () => mix.disconnect();
 }
 
-function ClockIntro({ stage, photo, imageSrc, moment, astroData, bodies, MagRankAllMax, handoff, onHandoff, onComplete }: ClockIntroProps) {
+function ClockIntro({ stage, photo, imageSrc, moments, astroData, bodies, MagRankAllMax, handoff, onHandoff, onComplete }: ClockIntroProps) {
   const [width, height] = photo?.awimTag?.["awim Ref Image Size in Pixels"] ?? [3, 2];
   const { artworkRef, displayUrl } = useClockImage(imageSrc, photo?.imageVariants, width, height);
   const [decodedUrl, setDecodedUrl] = useState("");
@@ -63,7 +95,7 @@ function ClockIntro({ stage, photo, imageSrc, moment, astroData, bodies, MagRank
   const audioRef = useRef<AudioContext | null>(null);
   const sequenceStarted = useRef(0);
 
-  const sceneKey = stage === "ready" && imageSrc ? `${imageSrc}:${moment}` : "";
+  const sceneKey = stage === "ready" && imageSrc ? `${imageSrc}:${moments[0]}` : "";
   const assembled = Boolean(sceneKey && sceneKey === assembledScene);
   const foregroundReady = Boolean(assembled && displayUrl && decodedUrl === displayUrl);
   const skyColor = getSkyColorFromArtifae(astroData.sun?.artifaes?.[0] ?? -24);
@@ -89,7 +121,38 @@ function ClockIntro({ stage, photo, imageSrc, moment, astroData, bodies, MagRank
   }).slice(0, 5), [positions]);
   const featuredOrder = useMemo(() => new Map(featured.map(({ id }, index) => [id, index])), [featured]);
 
-  const register = useMemo(() => Object.entries(astroData).slice(0, 16), [astroData]);
+  const requestRows = useMemo(() => {
+    const tag = photo?.awimTag;
+    const size = tag?.["awim Ref Image Size in Pixels"];
+    const reference = tag?.["awim Ref Pixel"];
+    const orientation = tag?.["awim Ref Pixel Azimuth Artifae"];
+    const tilt = tag?.["awim Ref Tilt"];
+    const rows: [string, string][] = [];
+    if (size?.length === 2) rows.push(["Reference image", `${size[0]} × ${size[1]} px`]);
+    if (reference?.length === 2) rows.push(["Reference pixel", `${reference[0]}, ${reference[1]} px`]);
+    if (orientation?.length === 2) {
+      rows.push(["Camera azimuth", formatAngle(orientation[0])], ["Camera artifae", formatAngle(orientation[1])]);
+    }
+    if (tilt != null) rows.push(["Camera tilt", formatAngle(tilt)]);
+    const pixelModels = [
+      ["X", tag?.["awim Pixels Model xpx_coeffs"]],
+      ["Y", tag?.["awim Pixels Model ypx_coeffs"]],
+    ] as const;
+    for (const [axis, coefficients] of pixelModels) {
+      coefficients?.forEach((value, index) => {
+        if (Number.isFinite(value)) rows.push([`Lens ${axis} coefficient ${index + 1}`, value.toPrecision(5)]);
+      });
+    }
+    moments.forEach((moment, index) => {
+      rows.push([`Sky sample ${index + 1}`, moment.replace("T", " ").replace(/\.\d{3}Z$/, " UTC")]);
+    });
+    return rows;
+  }, [moments, photo]);
+
+  const skyRows = useMemo((): [string, string][] => Object.entries(astroData).slice(0, 90).map(([id, body]) => [
+    body.ReadableName?.trim() || id,
+    `${formatAngle(body.azimuths?.[0])} / ${formatAngle(body.artifaes?.[0])}`,
+  ]), [astroData]);
 
   useEffect(() => {
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -169,8 +232,14 @@ function ClockIntro({ stage, photo, imageSrc, moment, astroData, bodies, MagRank
   return (
     <div
       className={`clock-intro aspect-container${handoff ? " clock-intro--handoff" : ""}${foregroundReady ? " clock-intro--foreground" : ""}`}
-      style={{ "--intro-foreground-ms": `${FOREGROUND_MS}ms`, "--intro-handoff-ms": `${HANDOFF_MS}ms` } as CSSProperties}
+      style={{
+        "--intro-scroll-ms": `${SCROLL_MS}ms`,
+        "--intro-sky-start": `${SKY_START_MS}ms`,
+        "--intro-foreground-ms": `${FOREGROUND_MS}ms`,
+        "--intro-handoff-ms": `${HANDOFF_MS}ms`,
+      } as CSSProperties}
     >
+      <ClockIntroData key={sceneKey} rows={sceneKey && skyRows.length ? skyRows : requestRows} sky={Boolean(sceneKey)} />
       <div className="clock-intro-header">
         <h1>Time v3 <span>Astronomical Clock</span></h1>
         <p role="status">{status}</p>
@@ -193,15 +262,6 @@ function ClockIntro({ stage, photo, imageSrc, moment, astroData, bodies, MagRank
             ))}
           </g>
           {sceneKey && <>
-            <svg x={width * 0.08} y={height * 0.25} width={width * 0.84} height={height * 0.32}>
-              <g className="clock-intro-register" fontSize={fontSize * 0.85}>
-                {register.map(([id, body], index) => (
-                  <text key={id} y={fontSize * (index + 1) * 1.4}>
-                    {body.ReadableName?.trim() || id} · {formatAngle(body.azimuths?.[0])} / {formatAngle(body.artifaes?.[0])}
-                  </text>
-                ))}
-              </g>
-            </svg>
             {positions.map(({ id, body, x, y }) => {
               const order = featuredOrder.get(id);
               const type = body.type;
@@ -215,7 +275,7 @@ function ClockIntro({ stage, photo, imageSrc, moment, astroData, bodies, MagRank
               return (
                 <g key={id} transform={`translate(${x} ${y})`}>
                   <g className="clock-intro-object" style={{
-                    animationDelay: `${order == null ? 1240 : SCROLL_MS + PLACEMENT_MS + order * ROW_INTERVAL_MS}ms`,
+                    animationDelay: `${order == null ? SKY_START_MS : SCROLL_MS + PLACEMENT_MS + order * ROW_INTERVAL_MS}ms`,
                   }}>
                     {id === "moon"
                       ? <path
