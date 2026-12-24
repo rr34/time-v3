@@ -4,6 +4,11 @@ import { formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/f
 import type { DailyEventsObj } from "../types/interfaces";
 import "./ClockStrings.css";
 
+function formatDistance(distanceAu: number | undefined) {
+  if (typeof distanceAu !== "number" || !Number.isFinite(distanceAu)) return undefined;
+  return `${distanceAu.toFixed(6)} AU`;
+}
+
 
 function getSunTwilightString(artifaes: number[], currentIndex: number, windowSize: number = 50): string {
   const totalFrames = artifaes.length;
@@ -229,6 +234,7 @@ const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
             <p className="clock-strings-coordinates">
               <span>Azimuth <ClockValue value={sun?.azimuths?.[detailIndex]} degrees /></span>
               <span>Artifae <ClockValue value={sunArtifaes?.[detailIndex]} degrees /></span>
+              <span>Distance <ClockValue value={formatDistance(sun?.distances?.[detailIndex])} /></span>
             </p>
             {sunEvents && <p>{sunEvents}</p>}
             {dayNightLength && <p>{dayNightLength}</p>}
@@ -240,6 +246,7 @@ const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
             <p className="clock-strings-coordinates">
               <span>Azimuth <ClockValue value={moon?.azimuths?.[detailIndex]} degrees /></span>
               <span>Artifae <ClockValue value={moon?.artifaes?.[detailIndex]} degrees /></span>
+              <span>Distance <ClockValue value={formatDistance(moon?.distances?.[detailIndex])} /></span>
             </p>
             {moonEvents && <p>{moonEvents}</p>}
             <p>Moon phase angle: <ClockValue value={moon?.moonphaseangles?.[detailIndex]} degrees /></p>

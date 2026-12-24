@@ -16,6 +16,7 @@ export interface BodyData {
   // Optional calculation arrays (appear only if body is in image)
   'azimuths'?: number[];
   'artifaes'?: number[];
+  'distances'?: number[]; // Astronomical units, measured from Earth's center.
   'xangs'?: number[];
   'yangs'?: number[];
   'dirs'?: number[];
