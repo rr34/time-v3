@@ -8,7 +8,7 @@ import ClockGallery from './components/ClockGallery';
 import { useClockGalleryData } from "./utils/useClockGalleryData";
 import { BodyData, emptyBodyData, DailyEventsObj, emptyBodiesDict, BodiesDict, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
-import { clockAppPath } from "./clockApp";
+import { clockAppPath, useClockInstall } from "./clockApp";
 
 
 function App() {
@@ -55,6 +55,10 @@ function App() {
   const installPath = clockAppPath(groupSlug);
   const isInstallPage = pathname === installPath;
   const isInstalled = isInstallPage && window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  const { canInstall, install, status: installStatus } = useClockInstall(
+    groupSlug,
+    isInstallPage || (pathname === "/" && Boolean(groupSlug || (!groupIdParam && !hasTagFilters))),
+  );
 
   const groupId = useMemo(() => {
     const parsed = Number(groupIdParam);
@@ -314,6 +318,12 @@ function App() {
     <div className="clock-app">
       {/* Floating Control Panel */}
       <div className="control-panel">
+        {canInstall && (
+          <button type="button" className="clock-install-button" onClick={install}>
+            Install this clock
+          </button>
+        )}
+        {installStatus && <p className="clock-install-status" role="status">{installStatus}</p>}
         <button
           type="button"
           className="control-panel-toggle"
@@ -412,13 +422,6 @@ function App() {
           >
             Next
           </button>
-          {isInstallPage ? (
-            <p className="clock-install-link">In Chrome, open the menu and choose Add to home screen, then Install.</p>
-          ) : (groupSlug || (!groupIdParam && !hasTagFilters)) && (
-            <a className="clock-install-link" href={groupSlug ? `${installPath}?${new URLSearchParams({ clock: groupSlug })}` : installPath}>
-              Install this clock
-            </a>
-          )}
         </div>
       </div>
 
