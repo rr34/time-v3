@@ -224,23 +224,27 @@ const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
       <div className="clock-strings-content">
         <section className="clock-strings-section clock-strings-section--sun" aria-labelledby="clock-strings-sun">
           <h2 id="clock-strings-sun">Sun</h2>
-          <p className="clock-strings-twilight">{twilight}</p>
-          <p className="clock-strings-coordinates">
-            <span>Azimuth <ClockValue value={sun?.azimuths?.[detailIndex]} degrees /></span>
-            <span>Artifae <ClockValue value={sunArtifaes?.[detailIndex]} degrees /></span>
-          </p>
-          {sunEvents && <p>{sunEvents}</p>}
-          {dayNightLength && <p>{dayNightLength}</p>}
+          <div className="clock-strings-readout">
+            <p className="clock-strings-twilight">{twilight}</p>
+            <p className="clock-strings-coordinates">
+              <span>Azimuth <ClockValue value={sun?.azimuths?.[detailIndex]} degrees /></span>
+              <span>Artifae <ClockValue value={sunArtifaes?.[detailIndex]} degrees /></span>
+            </p>
+            {sunEvents && <p>{sunEvents}</p>}
+            {dayNightLength && <p>{dayNightLength}</p>}
+          </div>
         </section>
         <section className="clock-strings-section clock-strings-section--moon" aria-labelledby="clock-strings-moon">
           <h2 id="clock-strings-moon">Moon</h2>
-          <p className="clock-strings-coordinates">
-            <span>Azimuth <ClockValue value={moon?.azimuths?.[detailIndex]} degrees /></span>
-            <span>Artifae <ClockValue value={moon?.artifaes?.[detailIndex]} degrees /></span>
-          </p>
-          {moonEvents && <p>{moonEvents}</p>}
-          <p>Moon phase angle: <ClockValue value={moon?.moonphaseangles?.[detailIndex]} degrees /></p>
-          {moonPhase && <p>{moonPhase}</p>}
+          <div className="clock-strings-readout">
+            <p className="clock-strings-coordinates">
+              <span>Azimuth <ClockValue value={moon?.azimuths?.[detailIndex]} degrees /></span>
+              <span>Artifae <ClockValue value={moon?.artifaes?.[detailIndex]} degrees /></span>
+            </p>
+            {moonEvents && <p>{moonEvents}</p>}
+            <p>Moon phase angle: <ClockValue value={moon?.moonphaseangles?.[detailIndex]} degrees /></p>
+            {moonPhase && <p>{moonPhase}</p>}
+          </div>
         </section>
         <div className="clock-strings-footer">
           Industrial Time: {formatIndustrialDate(nowSecond, true)}<br />

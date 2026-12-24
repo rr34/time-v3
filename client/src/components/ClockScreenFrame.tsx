@@ -35,7 +35,7 @@ function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, photoN
       if (diagnostics === lastDiagnostics.current) return;
 
       lastDiagnostics.current = diagnostics;
-      console.debug("Clock playback", { photo, imageUrl: displayUrl, timePeriod, lapseProgress });
+      console.info("Clock playback", { photo, imageUrl: displayUrl, timePeriod, lapseProgress });
     };
 
     logPlayback();

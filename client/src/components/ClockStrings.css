@@ -24,6 +24,13 @@
   width: min(100%, 78rem);
 }
 
+.clock-strings-section {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: clamp(0.4rem, 1vw, 0.9rem);
+}
+
 .clock-strings-section--sun {
   --readout-color: #ffd099;
   --readout-highlight: #fff0cd;
@@ -47,24 +54,20 @@
 }
 
 .clock-strings-section h2 {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.9rem;
-  margin: 0 0 0.55rem;
+  margin: 0;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
   color: #eee2cd;
   font-size: 0.8em;
   font-weight: normal;
+  line-height: 1;
   letter-spacing: 0.15em;
   text-transform: uppercase;
 }
 
-.clock-strings-section h2::before,
-.clock-strings-section h2::after {
-  width: min(16vw, 6rem);
-  height: 1px;
-  background: var(--section-rule);
-  content: "";
+.clock-strings-readout {
+  border-inline-start: 1px solid var(--section-rule);
+  padding-inline-start: clamp(0.4rem, 1vw, 0.9rem);
 }
 
 .clock-strings-section p {
