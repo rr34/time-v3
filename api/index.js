@@ -97,12 +97,20 @@ app.get('/clock-app.webmanifest', async (req, res) => {
     orientation: 'landscape',
     theme_color: '#101010',
     background_color: '#101010',
-    icons: [192, 512].map(size => ({
-      src: `/clock-icon-${size}.png`,
-      sizes: `${size}x${size}`,
-      type: 'image/png',
-      purpose: 'any',
-    })),
+    icons: [
+      ...[192, 512].map(size => ({
+        src: `/clock-icon-${size}.png`,
+        sizes: `${size}x${size}`,
+        type: 'image/png',
+        purpose: 'any',
+      })),
+      {
+        src: '/clock-icon-maskable-512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+    ],
   });
 });
 
