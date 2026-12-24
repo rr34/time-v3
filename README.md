@@ -87,11 +87,11 @@ from R2 through the [clock image Worker](cloudflare/time-v3-images/README.md).
 
 ### Install the clock on Android
 
-Open the clock's `/?clock=your-slug` link in Chrome. **Install this clock**
-appears when the browser supports an in-page install. Tap it to open the
-browser's confirmation. Launch the icon to see the photo gallery in fullscreen
-landscape. Swipe up for the clock strings. Each clock gets a separate launcher
-and uses the same web deployment.
+Open the clock's `/?clock=your-slug` link in Chrome. **Add full-screen clock**
+appears when the browser can add an app icon for that clock. Tap the button and
+confirm, then launch the icon to see the photo gallery in full-screen landscape.
+Swipe up for the clock strings. Each clock gets a separate launcher and uses
+the same web deployment.
 
 Nginx must serve `client/dist/index.html` for `/clock-app/` routes, and forward
 `/api/clock-app.webmanifest` through the existing `/api/` proxy. If the site

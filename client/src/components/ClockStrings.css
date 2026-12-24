@@ -66,7 +66,9 @@
 }
 
 .clock-strings-readout {
+  border-block: 1px solid var(--section-rule);
   border-inline-start: 1px solid var(--section-rule);
+  padding-block: 0.2em;
   padding-inline-start: clamp(0.4rem, 1vw, 0.9rem);
 }
 
@@ -152,24 +154,7 @@
 }
 
 @media (max-width: 64rem), (max-height: 42rem) {
-  .clock-app:has(.clock-strings) {
-    display: grid;
-    grid-template-rows: auto 1fr;
-    height: auto;
-    min-height: 100dvh;
-    background-color: #0b0a0a;
-  }
-
-  .clock-app:has(.clock-strings) > .control-panel {
-    position: relative;
-    inset: auto;
-    justify-self: end;
-    margin: 1rem 1rem 0;
-  }
-
   .clock-strings {
-    height: 100%;
-    min-height: 0;
-    padding: 1.5rem 1rem 2rem;
+    padding: 3.75rem 1rem 2rem;
   }
 }

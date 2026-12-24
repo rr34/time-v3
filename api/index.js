@@ -93,7 +93,7 @@ app.get('/clock-app.webmanifest', (req, res) => {
       src: `/clock-icon-${size}.png`,
       sizes: `${size}x${size}`,
       type: 'image/png',
-      purpose: 'any maskable',
+      purpose: 'any',
     })),
   });
 });

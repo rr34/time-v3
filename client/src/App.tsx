@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useEffect } from "react";
 import type { CSSProperties } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import './App.css';
 import ClockStrings from "./components/ClockStrings";
 import ClockGallery from './components/ClockGallery';
+import { ClockSectionButton, GalleryControls } from "./components/ClockControls";
 import { useClockGalleryData } from "./utils/useClockGalleryData";
 import { BodyData, emptyBodyData, DailyEventsObj, emptyBodiesDict, BodiesDict, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
@@ -13,10 +14,12 @@ import { clockAppPath, useClockInstall } from "./clockApp";
 
 function App() {
   
-  const [showPanel, setShowPanel] = useState(true);
   const [foregroundOpacity, setForegroundOpacity] = useState(70);
-  const [selectedScreen, setSelectedScreen] = useState<'screen' | 'strings' | 'glockenspiel'>('strings');
+  const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
+  const galleryRef = useRef<HTMLElement>(null);
+  const stringsRef = useRef<HTMLElement>(null);
+  const glockenspielPickerButton = useRef<HTMLButtonElement>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [galleryIntroSeen, setGalleryIntroSeen] = useState(false);
   const completeGalleryIntro = useCallback(() => setGalleryIntroSeen(true), []);
@@ -24,7 +27,7 @@ function App() {
   const [glockenspielRestartKey, setGlockenspielRestartKey] = useState(0);
 
   type GlockenspielType = 'moonrise_month' | 'sunset_year';
-  const [glockenspielType, setGlockenspielType] = useState<GlockenspielType>('moonrise_month');
+  const [glockenspielType, setGlockenspielType] = useState<GlockenspielType | null>(null);
   const [glockenspielMoments, setGlockenspielMoments] = useState<string[]>([]);
   const [glockenspielLoading, setGlockenspielLoading] = useState(false);
   const [glockenspielError, setGlockenspielError] = useState<string | null>(null);
@@ -92,7 +95,6 @@ function App() {
     { type: "moonrise_month", label: "Moonrise Month", detail: "Next 30 moonrises (+2 hours)" },
     { type: "sunset_year", label: "Sunset Year", detail: "Sunset (30 minutes prior) every day for a year, 366 frames." },
   ];
-  const gsFrameDuration = glockenspielFrameDurations[glockenspielType];
   const addHours = useMemo(() => (
     addHoursParam ? Number(addHoursParam) : 0.0),
     [addHoursParam]);
@@ -182,7 +184,8 @@ function App() {
   }, [nowDaily, momentsarray_details]);
 
   useEffect(() => {
-    if (selectedScreen !== 'glockenspiel') return;
+    if (!glockenspielType) return;
+    const type = glockenspielType;
     let cancelled = false;
 
     const fetchGlockenspiel = async () => {
@@ -190,7 +193,7 @@ function App() {
         setGlockenspielLoading(true);
         setGlockenspielError(null);
 
-        const body = { group_slug: glockenspielType, group_type: "glockenspiel", ...tagFilters, key_by: "photo_id" };
+        const body = { group_slug: type, group_type: "glockenspiel", ...tagFilters, key_by: "photo_id" };
         const imagesRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -218,7 +221,7 @@ function App() {
         }
 
         const gsBody: Record<string, unknown> = {
-          type: glockenspielType,
+          type,
           awimTag,
           currenttime: new Date(nowDaily).toISOString(),
         };
@@ -252,7 +255,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedScreen, glockenspielType, nowDaily, tagFilters]);
+  }, [glockenspielType, nowDaily, tagFilters]);
 
   const { stage, error, photoIds, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
     momentsarray_animation,
@@ -262,7 +265,7 @@ function App() {
   );
 
   const gsPhotoIds = useMemo(() => Object.keys(gsImagesSet), [gsImagesSet]);
-  const gsEnabled = selectedScreen === 'glockenspiel' && glockenspielMoments.length > 0;
+  const gsEnabled = glockenspielType !== null && glockenspielMoments.length > 0;
   const {
     stage: gsStage,
     error: gsError,
@@ -276,195 +279,184 @@ function App() {
     { enabled: gsEnabled, imagesSetOverride: gsImagesSet }
   );
 
-  const activePhotoIds = selectedScreen === 'glockenspiel' ? gsPhotoIds : photoIds;
-  const setActiveIndex = selectedScreen === 'glockenspiel' ? setGsCurrentIndex : setCurrentIndex;
-  const canRestartGlockenspiel = selectedScreen === 'glockenspiel'
-    && !glockenspielLoading
-    && !glockenspielError
-    && glockenspielMoments.length > 0
-    && gsPhotoIds.length > 0;
+  const activePhotoIds = glockenspielType ? gsPhotoIds : photoIds;
+  const activeImages = glockenspielType ? gsImagesSet : imagesSet;
+  const setActiveIndex = glockenspielType ? setGsCurrentIndex : setCurrentIndex;
+  const playableIndices = activePhotoIds.flatMap((id, index) => activeImages[id]?.imageUrl ? [index] : []);
+  const canChangePhoto = (glockenspielType ? gsStage === "ready" && !glockenspielLoading && !glockenspielError : stage === "ready" && !error)
+    && playableIndices.length > 1;
+  const canRestartGlockenspiel = glockenspielType !== null && gsStage === "ready"
+    && !gsError && !glockenspielLoading && !glockenspielError
+    && glockenspielMoments.length > 0 && playableIndices.length > 0;
 
-  const gallery = <ClockGallery
-    key={groupSlug ?? groupId ?? "gallery"}
-    stage={stage}
-    error={error}
-    MomentsArray={momentsarray_animation}
-    photoIds={photoIds}
-    imagesSet={imagesSet}
-    astroData={astroData}
-    bodiesInImages={bodiesInImages}
-    MagRankAllMax={MagRankAllMax}
-    RepeatLimit={RepeatLimit}
-    frameDuration={frameDuration}
-    currentIndex={currentIndex}
-    setCurrentIndex={setCurrentIndex}
-    showIntro={!isInstalled && !galleryIntroSeen}
-    onIntroComplete={completeGalleryIntro}
-  />;
+  function movePhoto(direction: -1 | 1) {
+    if (!canChangePhoto) return;
+    setActiveIndex((index) => {
+      const position = playableIndices.findIndex((playableIndex) => playableIndex >= index);
+      const current = Math.max(position, 0);
+      return playableIndices[(current + direction + playableIndices.length) % playableIndices.length];
+    });
+  }
 
-  if (isInstalled) {
-    return (
-      <main className="clock-app-installed">
-        <section className="clock-app-gallery" aria-label="Clock Gallery">
-          {gallery}
-        </section>
-        <ClockStrings deo={DailyEventsObj} addHours={addHours} />
-      </main>
+  function selectGlockenspiel(type: GlockenspielType | null) {
+    setShowGlockenspielPicker(false);
+    glockenspielPickerButton.current?.focus();
+    if (type === glockenspielType) return;
+    setGlockenspielType(type);
+    setGlockenspielLoading(type !== null);
+    setGlockenspielError(null);
+    setGlockenspielMoments([]);
+    setGsImagesSet({});
+    setGsCurrentIndex(0);
+  }
+
+  function goToSection(section: "gallery" | "strings") {
+    setShowGlockenspielPicker(false);
+    const target = section === "gallery" ? galleryRef : stringsRef;
+    if (isInstalled) {
+      const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+      target.current?.scrollIntoView({ behavior, block: "start" });
+    } else {
+      setShowStrings(section === "strings");
+      window.scrollTo(0, 0);
+      window.requestAnimationFrame(() => target.current?.focus({ preventScroll: true }));
+    }
+  }
+
+  let galleryContent;
+  if (glockenspielType) {
+    if (glockenspielLoading) {
+      galleryContent = <p role="status">Loading glockenspiel…</p>;
+    } else if (glockenspielError) {
+      galleryContent = <p role="status">Glockenspiel error: {glockenspielError}</p>;
+    } else if (!glockenspielMoments.length || !gsPhotoIds.length) {
+      galleryContent = <p role="status">No glockenspiel data yet.</p>;
+    } else {
+      galleryContent = (
+        <ClockGallery
+          key={`glockenspiel-${glockenspielType}-${glockenspielRestartKey}`}
+          stage={gsStage}
+          error={gsError}
+          MomentsArray={glockenspielMoments}
+          photoIds={gsPhotoIds}
+          imagesSet={gsImagesSet}
+          astroData={gsAstroData}
+          bodiesInImages={gsBodiesInImages}
+          MagRankAllMax={MagRankAllMax}
+          RepeatLimit={RepeatLimit}
+          frameDuration={glockenspielFrameDurations[glockenspielType]}
+          currentIndex={gsCurrentIndex}
+          setCurrentIndex={setGsCurrentIndex}
+          mode="step"
+        />
+      );
+    }
+  } else {
+    galleryContent = (
+      <ClockGallery
+        key={groupSlug ?? groupId ?? "gallery"}
+        stage={stage}
+        error={error}
+        MomentsArray={momentsarray_animation}
+        photoIds={photoIds}
+        imagesSet={imagesSet}
+        astroData={astroData}
+        bodiesInImages={bodiesInImages}
+        MagRankAllMax={MagRankAllMax}
+        RepeatLimit={RepeatLimit}
+        frameDuration={frameDuration}
+        currentIndex={currentIndex}
+        setCurrentIndex={setCurrentIndex}
+        showIntro={!isInstalled && !galleryIntroSeen}
+        onIntroComplete={completeGalleryIntro}
+      />
     );
   }
 
   return (
-    <>
-    <div className="clock-app">
-      {/* Floating Control Panel */}
-      <div className="control-panel">
-        {canInstall && (
-          <button type="button" className="clock-install-button" onClick={install}>
-            Install this clock
-          </button>
-        )}
-        {installStatus && <p className="clock-install-status" role="status">{installStatus}</p>}
-        <button
-          type="button"
-          className="control-panel-toggle"
-          aria-expanded={showPanel}
-          aria-controls="clock-controls"
-          onClick={() => setShowPanel((isOpen) => !isOpen)}
+    <main className={isInstalled ? "clock-app-installed" : "clock-app"}>
+      {(isInstalled || !showStrings) && (
+        <section
+          ref={galleryRef}
+          className="clock-app-gallery"
+          tabIndex={-1}
+          aria-label="Clock Gallery"
+          style={{ "--foreground-opacity": foregroundOpacity / 100 } as CSSProperties}
         >
-          {showPanel ? "Hide Controls" : "Show Controls"}
-        </button>
-        <div id="clock-controls" hidden={!showPanel}>
-          <label>
-            <input
-              type="radio"
-              value="strings"
-              checked={selectedScreen === 'strings'}
-              onChange={() => {
-                setSelectedScreen('strings');
-                setShowGlockenspielPicker(false);
-              }}
-            />
-            Clock Strings
-          </label>
-          <label>
-            <input
-              type="radio"
-              value="screen"
-              checked={selectedScreen === 'screen'}
-              onChange={() => {
-                setSelectedScreen('screen');
-                setShowGlockenspielPicker(false);
-              }}
-            />
-            Clock Gallery
-          </label>
-          <button
-            type="button"
-            className={`panel-mode-button ${selectedScreen === 'glockenspiel' ? 'is-active' : ''}`}
-            onClick={() => setShowGlockenspielPicker((isOpen) => !isOpen)}
-          >
-            Glockenspielen
-          </button>
-          {showGlockenspielPicker && (
-            <div className="glockenspiel-picker">
+          {galleryContent}
+          <GalleryControls
+            opacity={foregroundOpacity}
+            onOpacityChange={setForegroundOpacity}
+            onPrevious={() => movePhoto(-1)}
+            onNext={() => movePhoto(1)}
+            canChangePhoto={canChangePhoto}
+          />
+          <div className="clock-gallery-options" onKeyDown={(event) => {
+            if (event.key === "Escape" && showGlockenspielPicker) {
+              setShowGlockenspielPicker(false);
+              glockenspielPickerButton.current?.focus();
+            }
+          }}>
+            <div className="clock-gallery-actions">
+              {!isInstalled && canInstall && (
+                <button
+                  type="button"
+                  className="clock-install-button"
+                  title="Add an app icon that opens this clock full screen"
+                  onClick={install}
+                >
+                  Add full-screen clock
+                </button>
+              )}
+              <button
+                ref={glockenspielPickerButton}
+                type="button"
+                className="clock-glockenspiel-toggle"
+                aria-expanded={showGlockenspielPicker}
+                aria-controls="clock-glockenspiel-options"
+                onClick={() => setShowGlockenspielPicker((open) => !open)}
+              >
+                Glockenspielen <span aria-hidden="true">⌄</span>
+              </button>
+            </div>
+            {!isInstalled && installStatus && <p className="clock-install-status" role="status">{installStatus}</p>}
+            <div className="glockenspiel-picker" id="clock-glockenspiel-options" hidden={!showGlockenspielPicker}>
+              <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
+                Clock Gallery
+              </button>
               {glockenspielOptions.map((option) => (
                 <button
                   key={option.type}
                   type="button"
-                  className={`glockenspiel-option ${selectedScreen === 'glockenspiel' && glockenspielType === option.type ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setGlockenspielType(option.type);
-                    setSelectedScreen('glockenspiel');
-                    setShowGlockenspielPicker(false);
-                  }}
+                  className="glockenspiel-option"
+                  aria-pressed={glockenspielType === option.type}
+                  onClick={() => selectGlockenspiel(option.type)}
                 >
                   <span>{option.label}</span>
                   <small>{option.detail}</small>
                 </button>
               ))}
+              {canRestartGlockenspiel && (
+                <button type="button" className="glockenspiel-option" onClick={() => {
+                  setGlockenspielRestartKey((key) => key + 1);
+                  setShowGlockenspielPicker(false);
+                  glockenspielPickerButton.current?.focus();
+                }}>
+                  Restart Glockenspiel
+                </button>
+              )}
             </div>
-          )}
-          {canRestartGlockenspiel && (
-            <button
-              type="button"
-              className="restart-glockenspiel-button"
-              onClick={() => setGlockenspielRestartKey((key) => key + 1)}
-            >
-              Restart
-            </button>
-          )}
-          {selectedScreen !== 'strings' && (
-            <label className="foreground-opacity">
-              Foreground opacity <span aria-hidden="true">{foregroundOpacity}%</span>
-              <input
-                type="range"
-                min={10}
-                max={100}
-                value={foregroundOpacity}
-                aria-valuetext={`${foregroundOpacity}%`}
-                onChange={(event) => setForegroundOpacity(event.currentTarget.valueAsNumber)}
-              />
-            </label>
-          )}
-          <button
-            onClick={() => {
-              if (!activePhotoIds.length) return;
-              setActiveIndex((i) => (i - 1 + activePhotoIds.length) % activePhotoIds.length);
-            }}
-          >
-            Previous
-          </button>
-          <button
-            onClick={() => {
-              if (!activePhotoIds.length) return;
-              setActiveIndex((i) => (i + 1) % activePhotoIds.length);
-            }}
-          >
-            Next
-          </button>
-        </div>
-      </div>
-
-        {/* Clock display area */}
-        <div className="clock-display" style={{ "--foreground-opacity": foregroundOpacity / 100 } as CSSProperties}>
-          {
-            selectedScreen === 'strings'
-              ? <ClockStrings deo={DailyEventsObj} addHours={addHours} />
-              : selectedScreen === 'glockenspiel'
-                ? (
-                    glockenspielLoading
-                      ? <p>Loading glockenspiel config...</p>
-                      : glockenspielError
-                        ? <p>Glockenspiel error: {glockenspielError}</p>
-                        : (!glockenspielMoments.length || !gsPhotoIds.length)
-                          ? <p>No glockenspiel data yet.</p>
-                          : <ClockGallery
-                              key={`glockenspiel-${glockenspielRestartKey}`}
-                              stage={gsStage}
-                              error={gsError}
-                              MomentsArray={glockenspielMoments}
-                              photoIds={gsPhotoIds}
-                              imagesSet={gsImagesSet}
-                              astroData={gsAstroData}
-                              bodiesInImages={gsBodiesInImages}
-                              MagRankAllMax={MagRankAllMax}
-                              RepeatLimit={RepeatLimit}
-                              frameDuration={gsFrameDuration}
-                              currentIndex={gsCurrentIndex}
-                              setCurrentIndex={setGsCurrentIndex}
-                              mode="step"
-                            />
-                  )
-                : gallery
-          }
-          {/* {
-            selectedScreen === 'strings_remove_this'
-              ? <ClockScreenFresh totalDuration={15} repeatLimit={"1"} />
-              : <ClockScreenFresh totalDuration={15} repeatLimit={"1"} />
-          } */}
-        </div>
-      </div>
-    </>
+          </div>
+          <ClockSectionButton direction="down" onClick={() => goToSection("strings")} />
+        </section>
+      )}
+      {(isInstalled || showStrings) && (
+        <section ref={stringsRef} className="clock-app-strings" tabIndex={-1} aria-label="Clock Strings">
+          <ClockStrings deo={DailyEventsObj} addHours={addHours} />
+          <ClockSectionButton direction="up" onClick={() => goToSection("gallery")} />
+        </section>
+      )}
+    </main>
   );
 }
 

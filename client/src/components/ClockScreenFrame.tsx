@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { ClockImageVariant } from "../types/interfaces";
 import { formatIndustrialDate, msToTime } from "../utils/functions";
 import { useClockImage } from "./clockImageSizing";
@@ -18,7 +19,8 @@ function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, photoN
   const frameTimestampMs = MomentsArray[frameIndex] ? Date.parse(MomentsArray[frameIndex]) : Number.NaN;
   const frameDateLabel = Number.isFinite(frameTimestampMs) ? formatIndustrialDate(frameTimestampMs, false) : "Unknown date";
   const { artworkRef, displayUrl } = useClockImage(imageSrc, imageVariants, refWidth, refHeight);
-  const debug = new URLSearchParams(window.location.search).get("clockdebug") === "1";
+  const [searchParams] = useSearchParams();
+  const debug = searchParams.get("debug") === "1";
   const lastDiagnostics = useRef("");
 
   useEffect(() => {

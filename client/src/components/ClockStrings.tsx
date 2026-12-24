@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/functions";
 import type { DailyEventsObj } from "../types/interfaces";
 import "./ClockStrings.css";
@@ -98,6 +99,8 @@ interface ClockStringsProps {
 }
 
 const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
+  const [searchParams] = useSearchParams();
+  const debug = searchParams.get("debug") === "1";
   const nowSecond = useIntervalTimestamp(1000) + addHours*1000*60*60; // update every second and allow for addHours parameter
   const [sunIndex, setSunIndex] = useState(0);
   const [moonIndex, setMoonIndex] = useState(0);
@@ -253,10 +256,12 @@ const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
             {moonPhase && <p>{moonPhase}</p>}
           </div>
         </section>
-        <div className="clock-strings-footer">
-          Industrial Time: {formatIndustrialDate(nowSecond, true)}<br />
-          Computer Time: {new Date(nowSecond).toISOString()}
-        </div>
+        {debug && (
+          <div className="clock-strings-footer">
+            <div>Industrial Time: {formatIndustrialDate(nowSecond, true)}</div>
+            Computer Time: {new Date(nowSecond).toISOString()}
+          </div>
+        )}
       </div>
     </div>
   );

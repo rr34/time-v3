@@ -1,19 +1,15 @@
 #root {
-  /* max-width: 1280px;
-  margin: 0 auto;
-  padding: 2rem; */
+  width: 100%;
   text-align: center;
 }
 
 .clock-app {
-  position: relative;
-  width: 100vw;
-  height: 100vh;
+  min-height: 100dvh;
 }
 
 .aspect-container {
   position: relative;
-  width: 100vw;
+  width: 100%;
   height: 100dvh;
   overflow: hidden;
   display: grid;
@@ -21,52 +17,43 @@
   background-color: #101010;
 }
 
-.clock-display {
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-/* Installed clock */
+/* Gallery and clock strings */
 body:has(.clock-app-installed) {
   min-height: 100dvh;
 }
 
 .clock-app-installed {
-  width: 100vw;
   height: 100dvh;
   overflow: hidden auto;
   overscroll-behavior-y: contain;
   scroll-snap-type: y proximity;
   scrollbar-width: none;
   background: #101010;
-  color: #ded6c8;
+}
+
+.clock-app-gallery,
+.clock-app-strings {
+  --clock-edge: clamp(0.65rem, 2vw, 1.7rem);
+  --clock-right: max(var(--clock-edge), env(safe-area-inset-right));
+  position: relative;
+  min-height: 100dvh;
+  scroll-snap-align: start;
 }
 
 .clock-app-gallery {
   display: grid;
   align-content: center;
+  background: #101010;
+  color: #ded6c8;
+}
+
+.clock-app-gallery > .clock-gallery {
   min-height: 100dvh;
-  scroll-snap-align: start;
 }
 
 .clock-app-installed .clock-strings {
   height: auto;
   min-height: 100dvh;
-  scroll-snap-align: start;
-}
-
-.clock-install-button {
-  display: block;
-  width: 100%;
-  margin-bottom: 0.5rem;
-  background: #1f2933;
-  color: white;
-}
-
-.clock-install-status {
-  max-width: 16rem;
-  margin: 0 0 0.5rem;
 }
 
 .clock-artwork {
@@ -97,122 +84,211 @@ body:has(.clock-app-installed) {
   opacity: var(--foreground-opacity, 0.7);
 }
 
-.control-panel {
+/* Clock controls */
+.clock-gallery-controls {
+  --clock-arrow-size: clamp(3.25rem, 7vw, 3.875rem);
+  --clock-arrow-gap: clamp(0.35rem, 0.8vw, 0.6rem);
   position: absolute;
-  top: 1rem;
-  right: 1rem;
-  background-color: rgba(255, 255, 255, 0.9);
-  border: 1px solid #ccc;
-  padding: 1rem;
-  border-radius: 8px;
-  z-index: 10;
-  pointer-events: auto;
-  font-family: sans-serif;
-  color-scheme: light;
-  color: #1f2933;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  z-index: 2;
+  inset-block-start: 50%;
+  inset-inline-end: var(--clock-right);
+  transform: translateY(-50%);
 }
 
-.control-panel label {
-  display: block;
-  margin-bottom: 0.5rem;
-  cursor: pointer;
+.clock-photo-navigation {
+  display: flex;
+  gap: var(--clock-arrow-gap);
 }
 
-.control-panel input[type="radio"] {
-  margin-right: 0.5rem;
+.clock-arrow-button,
+.clock-section-button,
+.clock-glockenspiel-toggle,
+.clock-install-button {
+  min-height: 44px;
+  border: 1px solid #ffffff35;
+  border-radius: 999px;
+  background: #171717db;
+  color: #eee9e0;
+  font-family: inherit;
+  transition: background-color 160ms ease, border-color 160ms ease;
 }
 
-.control-panel button {
-  font: inherit;
+.clock-arrow-button:hover,
+.clock-section-button:hover,
+.clock-glockenspiel-toggle:hover,
+.clock-install-button:hover,
+.clock-glockenspiel-toggle[aria-expanded="true"] {
+  border-color: #ffffff65;
+  background: #2f2e2d;
 }
 
-.control-panel-toggle,
-.control-panel button:not([class]) {
-  background-color: #f9f9f9;
-  color: inherit;
+.clock-arrow-button {
+  display: grid;
+  place-items: center;
+  width: var(--clock-arrow-size);
+  height: var(--clock-arrow-size);
+  padding: 0;
+  box-shadow: 0 2px 8px #0006;
+  font-size: clamp(1.55rem, 3vw, 1.9rem);
+  line-height: 1;
 }
 
-.control-panel-toggle[aria-expanded="true"] {
-  margin-bottom: 0.75rem;
+.clock-arrow-button:disabled {
+  opacity: 0.42;
+  cursor: default;
 }
 
-.control-panel .foreground-opacity {
-  margin: 0.75rem 0;
-  text-align: left;
+.clock-arrow-button:disabled:hover {
+  border-color: #ffffff35;
+  background: #171717db;
 }
 
-.foreground-opacity span {
-  float: right;
-  margin-left: 0.5rem;
-  font-variant-numeric: tabular-nums;
+.clock-opacity {
+  position: absolute;
+  inset-inline-start: 50%;
+  bottom: calc(100% + 0.6rem);
+  transform: translateX(-50%);
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 44px;
+  height: clamp(2.75rem, 21dvh, 8rem);
+  max-height: max(2.5rem, calc(50dvh - var(--clock-arrow-size) / 2 - 4rem));
+  margin: 0;
+  accent-color: #575553;
+  color-scheme: dark;
+  touch-action: none;
+  cursor: ns-resize;
 }
 
-.foreground-opacity input {
-  display: block;
-  width: 100%;
-  margin: 0.25rem 0 0;
+.clock-section-button {
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: var(--clock-right);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 1rem;
+  font-size: 0.875rem;
 }
 
-.panel-mode-button {
-  display: block;
-  width: 100%;
-  margin: 0 0 0.5rem;
-  padding: 0.45rem 0.6rem;
-  text-align: center;
-  border: 1px solid #b8b8b8;
-  border-radius: 6px;
-  background: #fff;
-  color: #1f2933;
-  cursor: pointer;
+.clock-section-button--down {
+  bottom: max(var(--clock-edge), env(safe-area-inset-bottom));
 }
 
-.panel-mode-button.is-active {
-  border-color: #2563eb;
-  background: #eff6ff;
+.clock-section-button--up {
+  top: max(var(--clock-edge), env(safe-area-inset-top));
+}
+
+.clock-section-chevron {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-block-start: -0.2rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.clock-section-button--up .clock-section-chevron {
+  margin-block-start: 0.2rem;
+  transform: rotate(225deg);
+}
+
+.clock-app-installed .clock-section-button {
+  touch-action: pan-y;
+}
+
+.clock-app-installed .clock-section-button::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  width: 1.25rem;
+  height: 2px;
+  margin-inline: auto;
+  border-radius: 2px;
+  background: #e2ded078;
+}
+
+.clock-app-installed .clock-section-button--down::before {
+  bottom: calc(100% + 5px);
+}
+
+.clock-app-installed .clock-section-button--up::before {
+  top: calc(100% + 5px);
+}
+
+.clock-gallery-options {
+  position: absolute;
+  z-index: 4;
+  top: max(var(--clock-edge), env(safe-area-inset-top));
+  inset-inline-end: var(--clock-right);
+  max-width: calc(100% - 2 * var(--clock-edge));
+  text-align: end;
+}
+
+.clock-gallery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.clock-glockenspiel-toggle,
+.clock-install-button {
+  padding: 0.35rem 0.85rem;
+  font-size: 0.8rem;
+}
+
+.clock-glockenspiel-toggle span {
+  margin-inline-start: 0.25em;
+}
+
+.clock-install-status {
+  margin: 0.5rem 0 0;
+  color: #ded6c8;
+  font-size: 0.8rem;
+  text-shadow: 0 1px 3px black;
 }
 
 .glockenspiel-picker {
   display: grid;
-  gap: 0.5rem;
-  margin: 0 0 0.75rem;
-  padding: 0.65rem;
-  border: 1px solid #d6d6d6;
-  border-radius: 8px;
-  background: rgba(248, 250, 252, 0.96);
+  gap: 0.25rem;
+  max-height: calc(100dvh - 4.75rem);
+  overflow: auto;
+  margin-top: 0.5rem;
+  padding: 0.4rem;
+  border: 1px solid #ffffff35;
+  border-radius: 0.9rem;
+  background: #191919;
+  box-shadow: 0 5px 25px #0008;
+}
+
+.glockenspiel-picker[hidden] {
+  display: none;
 }
 
 .glockenspiel-option {
   display: grid;
   gap: 0.15rem;
-  width: 100%;
-  min-width: 13rem;
-  padding: 0.55rem 0.65rem;
-  text-align: left;
-  border: 1px solid #c8c8c8;
-  border-radius: 6px;
-  background: #fff;
-  color: #111827;
-  cursor: pointer;
+  min-height: 44px;
+  padding: 0.45rem 0.65rem;
+  text-align: start;
+  background: transparent;
+  color: #eee9e0;
+  font-size: 0.85rem;
 }
 
-.glockenspiel-option.is-active {
-  border-color: #2563eb;
-  background: #dbeafe;
+.glockenspiel-option:hover,
+.glockenspiel-option[aria-pressed="true"] {
+  border-color: #ffffff35;
+  background: #30302f;
 }
 
 .glockenspiel-option small {
-  color: #4b5563;
+  color: #c2beb6;
 }
 
-.restart-glockenspiel-button {
-  display: block;
-  width: 100%;
-  margin: 0 0 0.5rem;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid #8f9aad;
-  border-radius: 6px;
-  background: #f8fafc;
-  color: #111827;
-  cursor: pointer;
+@media (max-width: 36rem) {
+  .clock-section-button--down {
+    bottom: calc(var(--clock-edge) + 1.5rem);
+  }
 }
