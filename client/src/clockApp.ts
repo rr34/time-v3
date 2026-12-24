@@ -90,20 +90,23 @@ export function useClockInstall(clock: string | null, enabled: boolean) {
     setIsInstalling(true);
     setStatus("");
     try {
-      if (webInstall) {
-        await webInstall.call(browser);
-        setStatus("Clock ready to open.");
-      } else if (prompt) {
+      if (prompt) {
         deferredPrompt.current = null;
         setPromptReady(false);
-        if ((await prompt.prompt()).outcome === "dismissed") return;
-        setStatus("Clock installed.");
+        if ((await prompt.prompt()).outcome === "dismissed") {
+          setStatus("Installation canceled.");
+          return;
+        }
+        setStatus("Installation confirmed.");
+      } else if (webInstall) {
+        await webInstall.call(browser);
+        setStatus("Clock ready to open.");
       }
       setInstalled(true);
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
-        setStatus("Chrome couldn’t start the installation.");
-      }
+      setStatus(error instanceof DOMException && error.name === "AbortError"
+        ? "Installation didn’t complete."
+        : "The browser couldn’t start the installation.");
     } finally {
       installing.current = false;
       setIsInstalling(false);

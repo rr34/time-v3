@@ -267,6 +267,7 @@ body:has(.clock-app-installed) {
 }
 
 .clock-install-offer {
+  display: none;
   position: absolute;
   z-index: 3;
   top: var(--clock-top);
@@ -274,9 +275,24 @@ body:has(.clock-app-installed) {
   text-align: end;
 }
 
-.clock-install-offer--waiting,
+.clock-menu-install.glockenspiel-option,
 .clock-install-mobile {
   display: none;
+}
+
+.clock-fullscreen-shortcut {
+  margin: 0.35rem 0.65rem;
+  color: #cfc4b6;
+  font-size: 0.8rem;
+  text-align: start;
+}
+
+.clock-fullscreen-shortcut kbd {
+  margin-inline-end: 0.2em;
+  padding: 0.1em 0.35em;
+  border: 1px solid #ffffff35;
+  border-radius: 0.25em;
+  color: #eee9e0;
 }
 
 .clock-install-button {
@@ -294,7 +310,16 @@ body:has(.clock-app-installed) {
   text-shadow: 0 1px 3px black;
 }
 
-@media (max-width: 40rem), (pointer: coarse) and (max-height: 40rem) {
+@media (pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 40rem) {
+  .clock-install-offer,
+  .clock-menu-install.glockenspiel-option {
+    display: block;
+  }
+
+  .clock-fullscreen-shortcut {
+    display: none;
+  }
+
   .clock-install-offer--prominent {
     position: fixed;
     z-index: 5;
@@ -313,15 +338,8 @@ body:has(.clock-app-installed) {
     text-align: center;
   }
 
-  .clock-install-offer--prominent.clock-install-offer--waiting,
   .clock-install-offer--prominent .clock-install-mobile {
     display: block;
-  }
-
-  .clock-install-offer--prominent h2 {
-    margin: 0;
-    font-size: 1rem;
-    line-height: 1.25;
   }
 
   .clock-install-offer--prominent .clock-install-button {
@@ -344,7 +362,8 @@ body:has(.clock-app-installed) {
     line-height: 1.4;
   }
 
-  .clock-install-dismiss {
+  .clock-install-dismiss,
+  .clock-install-retry {
     min-height: 44px;
     margin: 0.35rem auto 0;
     padding: 0.25rem 0.5rem;

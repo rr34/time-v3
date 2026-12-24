@@ -73,11 +73,14 @@ function App() {
 
   const installPath = clockAppPath(groupSlug);
   const isInstallPage = pathname === installPath;
-  const isInstalled = window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  const isInstalled = window.matchMedia("(display-mode: standalone)").matches
+    || (isInstallPage && window.matchMedia("(display-mode: fullscreen)").matches);
   const installEnabled = isInstallPage || (pathname === "/" && Boolean(groupSlug || (!groupIdParam && !hasTagFilters)));
   const { canInstall, install, installed: installComplete, isInstalling, status: installStatus } = useClockInstall(groupSlug, installEnabled);
   const showInstallButton = canInstall || isInstalling;
-  const showInstallPanel = !compactInstall && !installComplete;
+  const showInstallPanel = showInstallButton && !compactInstall;
+  const fullscreenShortcut = navigator.userAgent.includes("CrOS") ? "Full Screen key"
+    : navigator.platform.startsWith("Mac") ? "⌃⌘F" : "F11";
 
   const groupId = useMemo(() => {
     const parsed = Number(groupIdParam);
@@ -422,6 +425,14 @@ function App() {
               <span className={`clock-chevron clock-chevron--${showGlockenspielPicker ? "right" : "left"}`} aria-hidden="true" />
             </button>
             <div className="glockenspiel-picker" id="clock-glockenspiel-options" hidden={!showGlockenspielPicker}>
+              {!isInstalled && (
+                <p className="clock-fullscreen-shortcut"><kbd>{fullscreenShortcut}</kbd> for full screen</p>
+              )}
+              {!isInstalled && showInstallButton && (
+                <button type="button" className="glockenspiel-option clock-menu-install" aria-disabled={isInstalling} onClick={install}>
+                  Click here for full screen
+                </button>
+              )}
               <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
                 Clock Gallery
               </button>
@@ -467,9 +478,9 @@ function App() {
           <ClockSectionButton direction="up" onClick={() => goToSection("gallery")} />
         </section>
       )}
-      {!isInstalled && installEnabled && (showInstallPanel || showInstallButton || installStatus) && (
-        <aside className={`clock-install-offer${showInstallPanel ? " clock-install-offer--prominent" : ""}${!showInstallButton && !installStatus ? " clock-install-offer--waiting" : ""}`} aria-label="Clock installation">
-          {showInstallButton ? (
+      {!isInstalled && installEnabled && (showInstallButton || installStatus) && (
+        <aside className={`clock-install-offer${showInstallPanel ? " clock-install-offer--prominent" : ""}`} aria-label="Clock installation">
+          {showInstallButton && (
             <button
               type="button"
               className="clock-install-button"
@@ -479,15 +490,16 @@ function App() {
             >
               Add full-screen clock
             </button>
-          ) : showInstallPanel && <h2 className="clock-install-mobile">Add full-screen clock</h2>}
+          )}
           {showInstallPanel && (
             <p className="clock-install-mobile clock-install-help">
-              {showInstallButton
-                ? "Open this clock from its own icon in full-screen landscape."
-                : "If your browser offers Add to Home Screen in its menu or Share sheet, use it to open the clock full screen."}
+              Open this clock from its own icon in full-screen landscape.
             </p>
           )}
           {installStatus && <p className="clock-install-status" role="status">{installStatus}</p>}
+          {!showInstallButton && !installComplete && installStatus && (
+            <button type="button" className="clock-install-retry" onClick={() => window.location.reload()}>Reload and try again</button>
+          )}
           {showInstallPanel && (
             <button type="button" className="clock-install-mobile clock-install-dismiss" onClick={() => setCompactInstall(true)}>
               Continue in browser
