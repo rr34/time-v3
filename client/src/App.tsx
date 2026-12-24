@@ -34,6 +34,8 @@ function App() {
   const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [compactInstall, setCompactInstall] = useState(false);
+  const [browserFullscreen, setBrowserFullscreen] = useState(() => Boolean(document.fullscreenElement));
+  const [fullscreenError, setFullscreenError] = useState("");
   const galleryRef = useRef<HTMLElement>(null);
   const stringsRef = useRef<HTMLElement>(null);
   const glockenspielPickerButton = useRef<HTMLButtonElement>(null);
@@ -74,13 +76,19 @@ function App() {
   const installPath = clockAppPath(groupSlug);
   const isInstallPage = pathname === installPath;
   const isInstalled = window.matchMedia("(display-mode: standalone)").matches
-    || (isInstallPage && window.matchMedia("(display-mode: fullscreen)").matches);
+    || (isInstallPage && !browserFullscreen && window.matchMedia("(display-mode: fullscreen)").matches);
   const installEnabled = isInstallPage || (pathname === "/" && Boolean(groupSlug || (!groupIdParam && !hasTagFilters)));
-  const { canInstall, install, installed: installComplete, isInstalling, status: installStatus } = useClockInstall(groupSlug, installEnabled);
+  const { canInstall, install, installed: installComplete, isInstalling, manifestStatus, status: installStatus } = useClockInstall(groupSlug, installEnabled);
   const showInstallButton = canInstall || isInstalling;
-  const showInstallPanel = showInstallButton && !compactInstall;
+  const showInstallPanel = showInstallButton && !compactInstall && !showGlockenspielPicker && !browserFullscreen;
   const fullscreenShortcut = navigator.userAgent.includes("CrOS") ? "Full Screen key"
     : navigator.platform.startsWith("Mac") ? "⌃⌘F" : "F11";
+
+  useEffect(() => {
+    const updateFullscreen = () => setBrowserFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+  }, []);
 
   const groupId = useMemo(() => {
     const parsed = Number(groupIdParam);
@@ -339,6 +347,18 @@ function App() {
     }
   }
 
+  async function toggleBrowserFullscreen() {
+    setFullscreenError("");
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+      setShowGlockenspielPicker(false);
+      glockenspielPickerButton.current?.focus({ preventScroll: true });
+    } catch {
+      setFullscreenError("The browser couldn’t change full-screen mode.");
+    }
+  }
+
   let galleryContent;
   if (glockenspielType) {
     if (glockenspielLoading) {
@@ -428,11 +448,30 @@ function App() {
               {!isInstalled && (
                 <p className="clock-fullscreen-shortcut"><kbd>{fullscreenShortcut}</kbd> for full screen</p>
               )}
-              {!isInstalled && showInstallButton && (
-                <button type="button" className="glockenspiel-option clock-menu-install" aria-disabled={isInstalling} onClick={install}>
-                  Click here for full screen
-                </button>
-              )}
+              <div className="clock-menu-fullscreen">
+                <h2>Full screen</h2>
+                {isInstalled || installComplete ? (
+                  <p>{isInstalled ? "This clock is running as an app." : "This clock was installed. Open it from its app icon."}</p>
+                ) : showInstallButton ? (
+                  <button type="button" className="glockenspiel-option clock-menu-install" aria-disabled={isInstalling} onClick={install}>
+                    Click here for full screen
+                  </button>
+                ) : (
+                  <p role="status">
+                    {!installEnabled ? "Use a clock’s public link to install it."
+                      : manifestStatus === "checking" ? "Checking whether this clock can be installed…"
+                      : manifestStatus === "unavailable" ? "The clock’s install details couldn’t be loaded."
+                      : "The browser hasn’t offered installation. If the clock is already installed, open it from its app icon."}
+                  </p>
+                )}
+                {!isInstalled && (browserFullscreen || (!showInstallButton && document.fullscreenEnabled)) && (
+                  <button type="button" className="glockenspiel-option" onClick={toggleBrowserFullscreen}>
+                    {browserFullscreen ? "Exit browser full screen" : "View full screen in this tab"}
+                  </button>
+                )}
+                {!installComplete && installStatus && <p role="status">{installStatus}</p>}
+                {fullscreenError && <p role="status">{fullscreenError}</p>}
+              </div>
               <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
                 Clock Gallery
               </button>
@@ -478,7 +517,7 @@ function App() {
           <ClockSectionButton direction="up" onClick={() => goToSection("gallery")} />
         </section>
       )}
-      {!isInstalled && installEnabled && (showInstallButton || installStatus) && (
+      {!isInstalled && !browserFullscreen && !showGlockenspielPicker && installEnabled && (showInstallButton || installStatus) && (
         <aside className={`clock-install-offer${showInstallPanel ? " clock-install-offer--prominent" : ""}`} aria-label="Clock installation">
           {showInstallButton && (
             <button

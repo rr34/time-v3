@@ -12,11 +12,13 @@ export function useClockInstall(clock: string | null, enabled: boolean) {
   const deferredPrompt = useRef<ClockInstallPrompt | null>(null);
   const installing = useRef(false);
   const [promptReady, setPromptReady] = useState(false);
-  const [nativeReady, setNativeReady] = useState(false);
+  const [manifestStatus, setManifestStatus] = useState<"checking" | "available" | "unavailable">("checking");
   const [installed, setInstalled] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
   const [status, setStatus] = useState("");
   const browser = navigator as Navigator & { install?: () => Promise<unknown> };
+  const hasWebInstall = window.isSecureContext && typeof browser.install === "function";
+  const nativeReady = hasWebInstall && manifestStatus === "available";
   const manifestHref = clock
     ? `/api/clock-app.webmanifest?${new URLSearchParams({ clock })}`
     : "/api/clock-app.webmanifest";
@@ -25,7 +27,7 @@ export function useClockInstall(clock: string | null, enabled: boolean) {
     if (!enabled) return;
 
     setPromptReady(false);
-    setNativeReady(false);
+    setManifestStatus("checking");
     setInstalled(false);
     setStatus("");
     const onPrompt = (event: Event) => {
@@ -50,21 +52,23 @@ export function useClockInstall(clock: string | null, enabled: boolean) {
     document.head.append(manifest);
 
     const controller = new AbortController();
-    const hasWebInstall = window.isSecureContext && typeof browser.install === "function";
     const checkManifest = () => {
-      if (!hasWebInstall) return;
       void fetch(manifestHref, { signal: controller.signal })
         .then((response) => response.ok && response.headers.get("content-type")?.startsWith("application/manifest+json"))
         .then((available) => {
-          if (!controller.signal.aborted) setNativeReady(Boolean(available));
+          if (!controller.signal.aborted) setManifestStatus(available ? "available" : "unavailable");
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (!controller.signal.aborted) setManifestStatus("unavailable");
+        });
     };
     const onVisibilityChange = () => {
-      if (!hasWebInstall || document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible") return;
       // The app can be removed while the browser tab is in the background.
-      setInstalled(false);
-      setStatus("");
+      if (hasWebInstall) {
+        setInstalled(false);
+        setStatus("");
+      }
       checkManifest();
     };
     checkManifest();
@@ -78,7 +82,7 @@ export function useClockInstall(clock: string | null, enabled: boolean) {
       window.removeEventListener("appinstalled", onInstalled);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [browser, enabled, manifestHref]);
+  }, [enabled, hasWebInstall, manifestHref]);
 
   async function install() {
     if (installing.current) return;
@@ -113,5 +117,5 @@ export function useClockInstall(clock: string | null, enabled: boolean) {
     }
   }
 
-  return { canInstall: enabled && !installed && (promptReady || nativeReady), install, installed, isInstalling, status };
+  return { canInstall: enabled && !installed && (promptReady || nativeReady), install, installed, isInstalling, manifestStatus, status };
 }
