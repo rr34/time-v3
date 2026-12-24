@@ -27,6 +27,41 @@
   pointer-events: none;
 }
 
+/* Installed clock */
+body:has(.clock-app-installed) {
+  min-height: 100dvh;
+}
+
+.clock-app-installed {
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scroll-snap-type: y proximity;
+  scrollbar-width: none;
+  background: #101010;
+  color: #ded6c8;
+}
+
+.clock-app-gallery {
+  display: grid;
+  align-content: center;
+  min-height: 100dvh;
+  scroll-snap-align: start;
+}
+
+.clock-app-installed .clock-strings {
+  height: auto;
+  min-height: 100dvh;
+  scroll-snap-align: start;
+}
+
+.clock-install-link {
+  display: block;
+  max-width: 16rem;
+  margin: 0.75rem 0 0;
+}
+
 .clock-artwork {
   position: relative;
 }

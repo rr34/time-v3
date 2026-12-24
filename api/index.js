@@ -69,6 +69,35 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 
+// Each public clock has its own launcher and navigation scope.
+app.get('/clock-app.webmanifest', (req, res) => {
+  const clock = req.query.clock ?? '';
+  if (typeof clock !== 'string' || [...clock].length > 100 || /[\u0000-\u001f\u007f]/u.test(clock)) {
+    return res.status(400).json({ error: 'Invalid clock slug' });
+  }
+  const query = new URLSearchParams(clock ? { clock } : {});
+  const scope = clock ? `/clock-app/clock-${encodeURIComponent(clock)}/` : '/clock-app/home/';
+  const name = clock ? `Time V3 · ${clock}` : 'Time V3';
+
+  return res.type('application/manifest+json').json({
+    id: scope,
+    scope,
+    start_url: query.size ? `${scope}?${query}` : scope,
+    name,
+    short_name: clock || name,
+    display: 'fullscreen',
+    orientation: 'landscape',
+    theme_color: '#101010',
+    background_color: '#101010',
+    icons: [192, 512].map(size => ({
+      src: `/clock-icon-${size}.png`,
+      sizes: `${size}x${size}`,
+      type: 'image/png',
+      purpose: 'any maskable',
+    })),
+  });
+});
+
 function parseTagFilters(value) {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 100 ||

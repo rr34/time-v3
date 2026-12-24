@@ -85,6 +85,27 @@ Run these commands as `nate` on `hwsrv-1263600`. The live checkout is
 files and AWIM virtualenv in this checkout. Published clock images are served
 from R2 through the [clock image Worker](cloudflare/time-v3-images/README.md).
 
+### Install the clock on Android
+
+Open the clock's `/?clock=your-slug` link in Chrome and choose **Install this
+clock** in the controls. On the install page, choose **Add to Home screen** then
+**Install** from Chrome's menu. Launch the icon to see the photo gallery in
+fullscreen landscape. Swipe up for the clock strings. Each clock gets a
+separate launcher and uses the same web deployment.
+
+Nginx must serve `client/dist/index.html` for `/clock-app/` routes, and forward
+`/api/clock-app.webmanifest` through the existing `/api/` proxy. If the site
+doesn't already have an SPA fallback, add this to the clock's server block.
+
+```nginx
+location /clock-app/ {
+    try_files $uri /index.html;
+}
+```
+
+For a local check, start the Node API on its default port 5000 alongside Vite.
+Vite forwards the manifest request to the local API even in live mode.
+
 ### Pull and check the release
 
 ```bash

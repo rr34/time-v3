@@ -519,10 +519,19 @@ def _photo_angle_geometry(cam_AWIMtag_dictionary, photoshoot_dictionary, image_d
 			if shape not in sides_by_shape:
 				raise ValueError(f'Unsupported azimuth reference shape: {shape!r}.')
 			side_count = sides_by_shape[shape]
-			one_side_actual_az = float(photoshoot_dictionary['AzRefObj_OneSideActualAz'])
+			offset = photoshoot_dictionary['AzRefObj_OneSideActualAz']
+			if offset is None:
+				raise ValueError('Enter the reference object offset to resolve the azimuth.')
+			one_side_actual_az = float(offset)
 
-		guess_az = float(photoshoot_dictionary['AzRefObj_GuessAz'])
-		snapped_az = awimlib.closest_to_x_sides(guess_az, one_side_actual_az, side_count) % 360
+		saved_snap = photoshoot_dictionary.get('AzRefObj_SnappedAz')
+		guess = photoshoot_dictionary['AzRefObj_GuessAz']
+		if guess is not None:
+			snapped_az = awimlib.closest_to_x_sides(float(guess), one_side_actual_az, side_count) % 360
+		elif saved_snap is not None and shape != 'lat long coordinates':
+			snapped_az = float(saved_snap)
+		else:
+			raise ValueError('The reference object has no saved snap or guessed direction.')
 		dev_dict['AzRefObj_SnappedAz'] = snapped_az
 		tripod_direction = photoshoot_dictionary['RefTripodDirectionMoved']
 		if tripod_direction not in ('left', 'right'):

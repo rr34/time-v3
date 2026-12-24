@@ -18,7 +18,7 @@ def get_batch_photos(group_id):
 SELECT p.photo_id, p.SiteName, p.Basename, p.CameraReference, p.UploadedFilename,
        p.Latitude, p.Longitude, p.PhotoMSL, p.TerrainElevation, p.PhotoAGL,
        p.PhotoAGLDescription, p.CamTimeError, p.TZOffset, p.AzSource, p.ArtSource,
-       p.Azimuth, p.Artifae, p.AzRefObj_Shape, p.AzRefObj_GuessAz,
+       p.Azimuth, p.Artifae, p.AzRefObj_Shape, p.AzRefObj_GuessAz, p.AzRefObj_SnappedAz,
        p.AzRefObj_OneSideActualAz, p.AzRefObj_Pt1Latitude, p.AzRefObj_Pt1Longitude,
        p.AzRefObj_Pt2Latitude, p.AzRefObj_Pt2Longitude,
        p.RefTripodDirectionMoved, p.RefTripod1, p.RefTripod2

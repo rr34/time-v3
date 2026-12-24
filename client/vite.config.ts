@@ -6,13 +6,19 @@ const liveClockOrigin = 'https://timev3.com'
 // https://vite.dev/config/
 export default defineConfig(({ mode, isPreview }) => ({
   plugins: [react()],
-  server: mode === 'live' && !isPreview ? {
+  server: {
     proxy: {
-      '^/api/(?:getimageslist/query|awim/(?:getevents|celestialinphotos|glockenspiel))(?:\\?|$)': {
-        target: liveClockOrigin,
-        changeOrigin: true,
-        headers: { origin: liveClockOrigin },
+      '^/api/clock-app\\.webmanifest(?:\\?|$)': {
+        target: 'http://127.0.0.1:5000',
+        rewrite: (path) => path.replace(/^\/api/u, ''),
       },
+      ...(mode === 'live' && !isPreview ? {
+        '^/api/(?:getimageslist/query|awim/(?:getevents|celestialinphotos|glockenspiel))(?:\\?|$)': {
+          target: liveClockOrigin,
+          changeOrigin: true,
+          headers: { origin: liveClockOrigin },
+        },
+      } : {}),
     },
-  } : undefined,
+  },
 }))

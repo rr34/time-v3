@@ -24,7 +24,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 
 from starlette.background import BackgroundTask
 
-from core import camera, formatters, metadata_tools, original_images
+from core import awimlib, camera, formatters, metadata_tools, original_images
 from core.geography import haversine_m
 from db import DBshoots, DBsqlstatements
 
@@ -41,6 +41,7 @@ ShootName = Annotated[str, Field(min_length=1, max_length=256)]
 FilenamePart = Annotated[str, Field(max_length=100, pattern=r"^[^/\\]*$")]
 FrameDigits = Annotated[int, Field(ge=1, le=12)]
 BracketSize = Annotated[int, Field(ge=1, le=999)]
+Bearing = Annotated[float, Field(ge=0, lt=360)]
 SHOOT_COLUMNS = {
     "name": "GroupName", "filenamePrefix": "FilenamePrefix", "frameDigits": "FrameDigits",
     "filenameSuffix": "FilenameSuffix", "defaultBracketSize": "DefaultBracketSize",
@@ -235,7 +236,8 @@ class Measurements(ClockSettings):
     Artifae: Annotated[float, Field(ge=-90, le=90)] | None = None
     AzRefObj_Name: ShortText | None = None
     AzRefObj_Shape: Literal["rectangle", "square", "line", "triangle", "pentagon", "lat long coordinates"] | None = None
-    AzRefObj_GuessAz: Annotated[float, Field(ge=0, lt=360)] | None = None
+    AzRefObj_GuessAz: Bearing | None = None
+    AzRefObj_SnappedAz: Bearing | None = None
     AzRefObj_OneSideActualAz: Annotated[float, Field(ge=0, lt=360)] | None = None
     AzRefObj_Pt1Latitude: Annotated[float, Field(ge=-90, le=90)] | None = None
     AzRefObj_Pt1Longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
@@ -251,6 +253,62 @@ def batch_photos(cursor, group_id):
     return DBshoots.photos(cursor, group_id, Measurements.model_fields)
 
 
+class DirectAzimuthReading(CaptureModel):
+    kind: Literal["direct"]
+    angle: Bearing
+
+
+class ReferenceAzimuthReading(CaptureModel):
+    kind: Literal["reference"]
+    bearing: Bearing
+    offset: Bearing | None
+    rotation: Annotated[float, Field(ge=-9999999, le=9999999)]
+
+
+class ReferenceOffset(CaptureModel):
+    offset: Bearing
+
+
+def stored_bearing(angle):
+    return round(float(angle), 2) % 360
+
+
+def resolve_reference_azimuth(bearing, offset, movement):
+    offset = stored_bearing(offset)
+    snapped = stored_bearing(awimlib.closest_to_x_sides(float(bearing), offset, 4))
+    return {
+        "AzRefObj_OneSideActualAz": offset,
+        "AzRefObj_SnappedAz": snapped,
+        "Azimuth": stored_bearing(snapped + movement),
+    }
+
+
+def capture_azimuth(reading):
+    if isinstance(reading, DirectAzimuthReading):
+        return {
+            "AzSource": "direct from user",
+            "Azimuth": stored_bearing(reading.angle),
+            "AzRefObj_SnappedAz": None,
+            "AzRefObj_GuessAz": None,
+        }
+    rotation = round(reading.rotation, 2)
+    fields = {
+        "AzSource": "offset from reference object",
+        "AzRefObj_Shape": "rectangle",
+        "RefTripodDirectionMoved": "left" if rotation < 0 else "right",
+        "RefTripod1": 0,
+        "RefTripod2": abs(rotation),
+        "AzRefObj_GuessAz": None,
+    }
+    if reading.offset is None:
+        if reading.bearing % 45:
+            raise HTTPException(422, "Choose a cardinal or intercardinal direction when the reference offset is unknown")
+        fields.update(AzRefObj_GuessAz=reading.bearing, AzRefObj_OneSideActualAz=None, AzRefObj_SnappedAz=None, Azimuth=None)
+    else:
+        fields.update(resolve_reference_azimuth(reading.bearing, reading.offset, rotation))
+    return fields
+
+
 class Capture(CaptureModel):
     requestId: UUID
     locationId: Annotated[int, Field(gt=0)] | None = None
@@ -260,6 +318,7 @@ class Capture(CaptureModel):
     bracketSize: Annotated[int, Field(ge=1, le=999)] | None = None
     candidateImageStems: list[Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^/\\]+$")]] | None = Field(default=None, max_length=999)
     measurements: Measurements = Field(default_factory=Measurements)
+    azimuthReading: Annotated[DirectAzimuthReading | ReferenceAzimuthReading, Field(discriminator="kind")] | None = None
 
 
 class Match(CaptureModel):
@@ -471,6 +530,8 @@ def record_photo(slug: Slug, payload: Capture, owner: Owner):
                 raise HTTPException(422, "Camera reference exceeds 65535 bytes")
             center = require_town_square(cursor, payload.locationId)
             measurements = payload.measurements.model_dump()
+            if payload.azimuthReading is not None:
+                measurements.update(capture_azimuth(payload.azimuthReading))
             for field in ("CamTimeError", "TZOffset"):
                 if field not in payload.measurements.model_fields_set:
                     measurements[field] = shoot[field]
@@ -505,6 +566,51 @@ def edit_photo(slug: Slug, photo_id: int, payload: Measurements, owner: Owner):
             assign_photo_location(cursor, photo, center)
             photo = DBshoots.photo_for_tagging(cursor, group_id, photo_id)
         return photo_response(photo)
+
+
+def unresolved_reference(row):
+    return (
+        not row["Basename"]
+        and row["AzSource"] == "offset from reference object"
+        and row["AzRefObj_Shape"] == "rectangle"
+        and row["AzRefObj_GuessAz"] is not None
+        and row["AzRefObj_SnappedAz"] is None
+        and row["AzRefObj_OneSideActualAz"] is None
+        and row["RefTripodDirectionMoved"] in ("left", "right")
+        and row["RefTripod1"] is not None and row["RefTripod2"] is not None
+    )
+
+
+@router.patch("/{slug}/photos/{photo_id}/reference-offset")
+def apply_reference_offset(slug: Slug, photo_id: int, payload: ReferenceOffset, owner: Owner):
+    with DBshoots.transaction() as cursor:
+        shoot = require_shoot(cursor, owner, slug, lock=True)
+        group_id = shoot["GroupID"]
+        rows = batch_photos(cursor, group_id)
+        target = next((row for row in rows if row["photo_id"] == photo_id), None)
+        if target is None:
+            raise HTTPException(404, "Captured photo not found")
+        offset = stored_bearing(payload.offset)
+        if not unresolved_reference(target):
+            saved_offset = target["AzRefObj_OneSideActualAz"]
+            if (target["AzSource"] == "offset from reference object"
+                    and saved_offset is not None and stored_bearing(saved_offset) == offset
+                    and target["AzRefObj_GuessAz"] is not None and target["AzRefObj_SnappedAz"] is not None):
+                return {"updatedCount": 0, "shoot": shoot_response(shoot, rows)}
+            raise HTTPException(409, "This photo has no unresolved reference azimuth")
+        name = target["AzRefObj_Name"]
+        count = 0
+        for row in rows:
+            same_reference = row["photo_id"] == photo_id or (bool(name) and row["AzRefObj_Name"] == name)
+            if not same_reference or not unresolved_reference(row):
+                continue
+            movement = abs(row["RefTripod2"] - row["RefTripod1"])
+            sign = -1 if row["RefTripodDirectionMoved"] == "left" else 1
+            DBshoots.update_measurements(cursor, row["photo_id"], resolve_reference_azimuth(
+                row["AzRefObj_GuessAz"], offset, sign * float(movement),
+            ))
+            count += 1
+        return {"updatedCount": count, "shoot": shoot_response(shoot, batch_photos(cursor, group_id))}
 
 
 def image_stem(filename):

@@ -2,6 +2,13 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0014: azimuth-reference-offset-comment
+-- Back up awim before this comment-only ALTER takes a metadata lock. Replay is safe.
+ALTER TABLE photos_awim
+  MODIFY COLUMN AzRefObj_OneSideActualAz DECIMAL(7,2) NULL
+    COMMENT 'Azimuth offset from north in degrees for any one side of the reference object.';
+-- end migration 0014
+
 -- migration 0013: awim-calibration-media
 -- Back up awim before this ALTER takes a metadata lock. Replay is safe.
 ALTER TABLE camera_calibrations

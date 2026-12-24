@@ -79,19 +79,14 @@ Example body for `POST /v1/shoots/december-test/photos`:
   "requestId": "1848bd58-406b-4374-a24f-ccbb062847ab",
   "recordedAtUtc": "2026-12-18T21:04:12.531Z",
   "lastFrameId": "385",
+  "azimuthReading": { "kind": "reference", "bearing": 352, "offset": 352, "rotation": 14 },
   "measurements": {
     "SiteName": "Clock site",
     "Latitude": 40.229,
     "Longitude": -83.2092,
     "ArtSource": "direct from user",
     "Artifae": 9.2,
-    "AzSource": "offset from reference object",
-    "AzRefObj_Shape": "rectangle",
-    "AzRefObj_OneSideActualAz": 352,
-    "AzRefObj_GuessAz": 350,
-    "RefTripodDirectionMoved": "right",
-    "RefTripod1": 0,
-    "RefTripod2": 14
+    "AzRefObj_Name": "Library"
   }
 }
 ```
@@ -103,6 +98,18 @@ be matched by frame number without materializing every stem. Frame IDs travel as
 Use `bracketSize: 1` for a single shot. Supply `firstFrameId` to override
 the start of the range. `PATCH /v1/shoots/{slug}/photos/{photoId}` accepts
 the measurement fields directly and edits an unfinished record. The public `/openapi.json` document describes the full request shapes.
+
+The capture API derives the snapped reference azimuth and final photo azimuth
+from the reference bearing, offset and signed rotation. Positive rotation is
+clockwise. Send `offset: null` with a compass bearing in 45° increments when
+the offset is unknown. AWIM saves the guessed bearing and rotation for later
+resolution. A directly entered photo azimuth uses `{"kind":"direct","angle":180}`.
+
+Use `PATCH /v1/shoots/{slug}/photos/{photoId}/reference-offset` with
+`{"offset":352}` to resolve a pending reference measurement. The operation
+also resolves pending measurements of the same named reference in that shoot.
+For an unnamed reference it resolves just the selected photo. The response
+includes the updated shoot and the number of resolved photos.
 
 ## Upload and review
 

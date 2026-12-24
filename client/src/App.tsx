@@ -1,13 +1,14 @@
 import { useCallback, useMemo, useState } from "react";
 import { useEffect } from "react";
 import type { CSSProperties } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import './App.css';
 import ClockStrings from "./components/ClockStrings";
 import ClockGallery from './components/ClockGallery';
 import { useClockGalleryData } from "./utils/useClockGalleryData";
 import { BodyData, emptyBodyData, DailyEventsObj, emptyBodiesDict, BodiesDict, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
+import { clockAppPath } from "./clockApp";
 
 
 function App() {
@@ -31,6 +32,7 @@ function App() {
 
   
   const [searchParams] = useSearchParams();
+  const { pathname } = useLocation();
   const groupIdParam = searchParams.get("group_id");
   const groupSlugParam = searchParams.get("clock") ?? searchParams.get("group_slug");
   const tagsIncludeParam = searchParams.get("tagsinclude");
@@ -49,6 +51,10 @@ function App() {
     const trimmed = groupSlugParam?.trim();
     return trimmed ? trimmed : null;
   }, [groupSlugParam]);
+
+  const installPath = clockAppPath(groupSlug);
+  const isInstallPage = pathname === installPath;
+  const isInstalled = isInstallPage && window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
 
   const groupId = useMemo(() => {
     const parsed = Number(groupIdParam);
@@ -274,6 +280,35 @@ function App() {
     && glockenspielMoments.length > 0
     && gsPhotoIds.length > 0;
 
+  const gallery = <ClockGallery
+    key={groupSlug ?? groupId ?? "gallery"}
+    stage={stage}
+    error={error}
+    MomentsArray={momentsarray_animation}
+    photoIds={photoIds}
+    imagesSet={imagesSet}
+    astroData={astroData}
+    bodiesInImages={bodiesInImages}
+    MagRankAllMax={MagRankAllMax}
+    RepeatLimit={RepeatLimit}
+    frameDuration={frameDuration}
+    currentIndex={currentIndex}
+    setCurrentIndex={setCurrentIndex}
+    showIntro={!isInstalled && !galleryIntroSeen}
+    onIntroComplete={completeGalleryIntro}
+  />;
+
+  if (isInstalled) {
+    return (
+      <main className="clock-app-installed">
+        <section className="clock-app-gallery" aria-label="Clock Gallery">
+          {gallery}
+        </section>
+        <ClockStrings deo={DailyEventsObj} addHours={addHours} />
+      </main>
+    );
+  }
+
   return (
     <>
     <div className="clock-app">
@@ -377,6 +412,13 @@ function App() {
           >
             Next
           </button>
+          {isInstallPage ? (
+            <p className="clock-install-link">In Chrome, open the menu and choose Add to home screen, then Install.</p>
+          ) : (groupSlug || (!groupIdParam && !hasTagFilters)) && (
+            <a className="clock-install-link" href={groupSlug ? `${installPath}?${new URLSearchParams({ clock: groupSlug })}` : installPath}>
+              Install this clock
+            </a>
+          )}
         </div>
       </div>
 
@@ -411,23 +453,7 @@ function App() {
                               GSTitle={glockenspielParams[glockenspielType].GSTitle}
                             />
                   )
-                : <ClockGallery
-                    key={groupSlug ?? groupId ?? "gallery"}
-                    stage={stage}
-                    error={error}
-                    MomentsArray={momentsarray_animation}
-                    photoIds={photoIds}
-                    imagesSet={imagesSet}
-                    astroData={astroData}
-                    bodiesInImages={bodiesInImages}
-                    MagRankAllMax={MagRankAllMax}
-                    RepeatLimit={RepeatLimit}
-                    frameDuration={frameDuration}
-                    currentIndex={currentIndex}
-                    setCurrentIndex={setCurrentIndex}
-                    showIntro={!galleryIntroSeen}
-                    onIntroComplete={completeGalleryIntro}
-                  />
+                : gallery
           }
           {/* {
             selectedScreen === 'strings_remove_this'
