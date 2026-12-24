@@ -9,6 +9,7 @@ interface ClockScreenStepProps {
   MomentsArray: string[];
   imageSrc: string;
   imageVariants?: ClockImageVariant[];
+  photoName?: string | null;
   awimtag: awimTag;
   astroData: BodiesDict;
   bodiesInImage: BodiesDict;
@@ -16,10 +17,9 @@ interface ClockScreenStepProps {
   onAnimationComplete?: () => void;
   RepeatLimit: number;
   frameDuration: number;
-  GSTitle?: string;
 }
 
-function ClockScreenStep({ MomentsArray, imageSrc, imageVariants, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, GSTitle }: ClockScreenStepProps) {
+function ClockScreenStep({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration }: ClockScreenStepProps) {
   const totalFrames = MomentsArray.length;
   const [frameIndex, setFrameIndex] = useState(0);
   const repeatCount = useRef(0);
@@ -51,7 +51,7 @@ function ClockScreenStep({ MomentsArray, imageSrc, imageVariants, awimtag, astro
   const brightSideDirectionsArr: number[] = bodiesInImage?.moon?.brightsidedirections || [];
 
   return (
-    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} imageVariants={imageVariants} MomentsArray={MomentsArray} frameIndex={frameIndex} GSTitle={GSTitle}>
+    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} imageVariants={imageVariants} photoName={photoName} MomentsArray={MomentsArray} frameIndex={frameIndex}>
       {astroData && bodiesInImage && (
         <svg key={imageSrc} className="celestial-overlay" viewBox={`0 0 ${refWidth} ${refHeight}`} preserveAspectRatio="xMidYMid meet">
           <rect x="0" y="0" width={refWidth} height={refHeight} fill={skyColor} />

@@ -18,11 +18,10 @@ interface ClockGalleryProps {
   currentIndex: number;
   setCurrentIndex: (i: number) => void;
   mode?: ClockScreenMode;
-  GSTitle?: string;
   showIntro?: boolean;
   onIntroComplete?: () => void;
 }
-function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroData, bodiesInImages, MagRankAllMax, RepeatLimit, frameDuration, currentIndex, setCurrentIndex, mode, GSTitle, showIntro, onIntroComplete }: ClockGalleryProps) {
+function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroData, bodiesInImages, MagRankAllMax, RepeatLimit, frameDuration, currentIndex, setCurrentIndex, mode, showIntro, onIntroComplete }: ClockGalleryProps) {
   const [handoff, setHandoff] = useState(false);
 
   if (error) return <p role="status">The sky data couldn’t be loaded.</p>;
@@ -46,6 +45,7 @@ function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroDa
         MomentsArray={MomentsArray}
         imageSrc={imageSrc}
         imageVariants={photo.imageVariants}
+        photoName={photo.basename}
         awimtag={photo.awimTag}
         astroData={astroData}
         bodiesInImage={bodiesInImages?.[photoId]}
@@ -54,7 +54,6 @@ function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroDa
         RepeatLimit={RepeatLimit}
         frameDuration={frameDuration}
         mode={mode}
-        GSTitle={GSTitle}
       />}
       {showIntro && onIntroComplete && <ClockIntro
         stage={stage}

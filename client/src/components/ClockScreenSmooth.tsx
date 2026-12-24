@@ -9,6 +9,7 @@ interface ClockScreenSmoothProps {
   MomentsArray: string[];
   imageSrc: string; // can the whole image itself be passed in here, not just the src url?
   imageVariants?: ClockImageVariant[];
+  photoName?: string | null;
   awimtag: awimTag;
   astroData: BodiesDict;
   bodiesInImage: BodiesDict;
@@ -16,10 +17,9 @@ interface ClockScreenSmoothProps {
   onAnimationComplete?: () => void;
   RepeatLimit: number;
   frameDuration: number;
-  GSTitle?: string;
 }
 
-function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, GSTitle }: ClockScreenSmoothProps) {
+function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration }: ClockScreenSmoothProps) {
   const totalFrames = MomentsArray.length;
   const totalDuration = frameDuration * totalFrames;
 
@@ -58,7 +58,7 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, awimtag, ast
   const brightSideDirectionsArr: number[] = bodiesInImage?.moon?.brightsidedirections || [];
 
   return (
-    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} imageVariants={imageVariants} MomentsArray={MomentsArray} frameIndex={frameIndex} GSTitle={GSTitle}>
+    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} imageVariants={imageVariants} photoName={photoName} MomentsArray={MomentsArray} frameIndex={frameIndex}>
       {astroData && bodiesInImage && (
         <svg key={imageSrc} className="celestial-overlay" viewBox={`0 0 ${refWidth} ${refHeight}`} preserveAspectRatio="xMidYMid meet">
           <rect x="0" y="0" width={refWidth} height={refHeight} fill={sunArtifaesArr.length ? getSkyColorFromArtifae(sunArtifaesArr[0]) : "black"}>

@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { ClockImageVariant } from "../types/interfaces";
-import { formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/functions";
+import { formatIndustrialDate, msToTime } from "../utils/functions";
 import { useClockImage } from "./clockImageSizing";
 
 interface ClockScreenFrameProps {
@@ -8,19 +8,40 @@ interface ClockScreenFrameProps {
   refHeight: number;
   imageSrc: string;
   imageVariants?: ClockImageVariant[];
+  photoName?: string | null;
   MomentsArray: string[];
   frameIndex: number;
-  GSTitle?: string;
   children?: ReactNode;
 }
 
-function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, MomentsArray, frameIndex, GSTitle, children }: ClockScreenFrameProps) {
-  const nowFast = useIntervalTimestamp(100); // update every tenth of second
-  const nowMinute = useIntervalTimestamp(60 * 1000); // update every minute
+function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, photoName, MomentsArray, frameIndex, children }: ClockScreenFrameProps) {
   const frameTimestampMs = MomentsArray[frameIndex] ? Date.parse(MomentsArray[frameIndex]) : Number.NaN;
   const frameDateLabel = Number.isFinite(frameTimestampMs) ? formatIndustrialDate(frameTimestampMs, false) : "Unknown date";
-  const gsTitleText = GSTitle?.trim();
   const { artworkRef, displayUrl } = useClockImage(imageSrc, imageVariants, refWidth, refHeight);
+  const debug = new URLSearchParams(window.location.search).get("clockdebug") === "1";
+  const lastDiagnostics = useRef("");
+
+  useEffect(() => {
+    if (!debug || !Number.isFinite(frameTimestampMs)) return;
+
+    const startMs = Date.parse(MomentsArray[0]);
+    const endMs = Date.parse(MomentsArray[MomentsArray.length - 1]);
+    const photo = photoName || imageSrc;
+    const logPlayback = () => {
+      const now = Date.now();
+      const timePeriod = `Showing time period ${msToTime(startMs - now, false)} to ${msToTime(endMs - now, false, true)}`;
+      const lapseProgress = `Lapse progress: now ${msToTime(frameTimestampMs - now, false, true)}`;
+      const diagnostics = `${photo}\n${displayUrl}\n${timePeriod}\n${lapseProgress}`;
+      if (diagnostics === lastDiagnostics.current) return;
+
+      lastDiagnostics.current = diagnostics;
+      console.debug("Clock playback", { photo, imageUrl: displayUrl, timePeriod, lapseProgress });
+    };
+
+    logPlayback();
+    const timer = window.setInterval(logPlayback, 100);
+    return () => window.clearInterval(timer);
+  }, [debug, displayUrl, frameTimestampMs, imageSrc, MomentsArray, photoName]);
 
   return (
     <div className="aspect-container">
@@ -31,25 +52,7 @@ function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, Moment
         {children}
         {displayUrl && <img src={displayUrl} className="clock-image" alt="Clock" />}
       </div>
-      <div style={{ position: "absolute", bottom: 10, left: 10, color: "white", fontSize: "12px", backgroundColor: "rgba(0, 0, 0, 0.4)", padding: "6px 10px", borderRadius: "6px" }}>
-        <div>
-          {(() => {
-            const beginning_relative = Date.parse(MomentsArray[0]) - nowMinute;
-            const end_relative = Date.parse(MomentsArray[MomentsArray.length - 1]) - nowMinute;
-            return "Showing time period " + msToTime(beginning_relative, false) + " to +" + msToTime(end_relative, false);
-          })()}
-        </div>
-        <div>
-          {"Lapse progress: now " + (frameTimestampMs - nowFast < 0 ? "-" : "+") + msToTime(Math.abs(frameTimestampMs - nowFast), false)}
-        </div>
-        <div>
-          {displayUrl}
-        </div>
-      </div>
-      <div style={{ position: "absolute", bottom: 12, left: "50%", transform: "translateX(-50%)", color: "white", fontSize: "30px", backgroundColor: "rgba(0, 0, 0, 0.5)", padding: "6px 14px", borderRadius: "8px", letterSpacing: "0.02em", textAlign: "center" }}>
-        {gsTitleText && <div>{gsTitleText}</div>}
-        <div>{frameDateLabel}</div>
-      </div>
+      <div className="clock-frame-date">{frameDateLabel}</div>
     </div>
   );
 }

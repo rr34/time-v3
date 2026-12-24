@@ -80,9 +80,9 @@ function App() {
     frameDurationParam ? Number(frameDurationParam) : 1.0),
     [frameDurationParam]);
   // Glockenspiel display parameters (hard-coded). Adjust here.
-  const glockenspielParams = {
-    moonrise_month: { frameDuration: 2.0, GSTitle: "Next 30 Moonrises" },
-    sunset_year: { frameDuration: 0.7, GSTitle: "Sunset Each Day for a Year" },
+  const glockenspielFrameDurations = {
+    moonrise_month: 2.0,
+    sunset_year: 0.7,
   } as const;
   const glockenspielOptions: Array<{
     type: GlockenspielType;
@@ -92,7 +92,7 @@ function App() {
     { type: "moonrise_month", label: "Moonrise Month", detail: "Next 30 moonrises (+2 hours)" },
     { type: "sunset_year", label: "Sunset Year", detail: "Sunset (30 minutes prior) every day for a year, 366 frames." },
   ];
-  const gsFrameDuration = glockenspielParams[glockenspielType].frameDuration;
+  const gsFrameDuration = glockenspielFrameDurations[glockenspielType];
   const addHours = useMemo(() => (
     addHoursParam ? Number(addHoursParam) : 0.0),
     [addHoursParam]);
@@ -453,7 +453,6 @@ function App() {
                               currentIndex={gsCurrentIndex}
                               setCurrentIndex={setGsCurrentIndex}
                               mode="step"
-                              GSTitle={glockenspielParams[glockenspielType].GSTitle}
                             />
                   )
                 : gallery
