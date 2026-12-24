@@ -3,7 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
-import { getPhotosByGroup } from "./database.js";
+import { getPhotosByGroup, getPublicClockName } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
 import { createClockAdminRouter } from "./clock-admin.js";
 
@@ -70,21 +70,29 @@ const corsOptions = {
 app.use(cors(corsOptions));
 
 // Each public clock has its own launcher and navigation scope.
-app.get('/clock-app.webmanifest', (req, res) => {
+app.get('/clock-app.webmanifest', async (req, res) => {
   const clock = req.query.clock ?? '';
   if (typeof clock !== 'string' || [...clock].length > 100 || /[\u0000-\u001f\u007f]/u.test(clock)) {
     return res.status(400).json({ error: 'Invalid clock slug' });
   }
   const query = new URLSearchParams(clock ? { clock } : {});
   const scope = clock ? `/clock-app/clock-${encodeURIComponent(clock)}/` : '/clock-app/home/';
-  const name = clock ? `Time V3 · ${clock}` : 'Time V3';
+  let name = 'Time V3';
+  if (clock) {
+    try {
+      name = (await getPublicClockName(clock)) ?? name;
+    } catch (error) {
+      console.error('Clock name lookup failed:', error);
+      return res.status(503).json({ error: 'Clock name temporarily unavailable' });
+    }
+  }
 
   return res.type('application/manifest+json').json({
     id: scope,
     scope,
     start_url: query.size ? `${scope}?${query}` : scope,
     name,
-    short_name: clock || name,
+    short_name: name,
     display: 'fullscreen',
     orientation: 'landscape',
     theme_color: '#101010',
@@ -109,12 +117,16 @@ function parseTagFilters(value) {
 
 // POST route to query photos by group_slug or group_id
 app.post('/getimageslist/query', async (req, res) => {
-  const { group_id: groupIdRaw, group_slug: groupSlugRaw, group_type: groupTypeRaw } = req.body ?? {};
+  const { group_id: groupIdRaw, group_slug: groupSlugRaw, group_type: groupTypeRaw,
+    clock_slug: clockSlugRaw, clock_id: clockIdRaw } = req.body ?? {};
   const groupId = Number(groupIdRaw);
   const groupSlug = typeof groupSlugRaw === "string" ? groupSlugRaw.trim() : "";
   const groupType = typeof groupTypeRaw === "string" && groupTypeRaw.trim()
     ? groupTypeRaw.trim()
     : "clock";
+  const clockScoped = clockSlugRaw !== undefined || clockIdRaw !== undefined;
+  const clockSlug = typeof clockSlugRaw === "string" ? clockSlugRaw.trim() : "";
+  const clockId = Number(clockIdRaw);
 
   const tagsInclude = parseTagFilters(req.body?.TagsInclude ?? req.body?.tagsinclude);
   const tagsExclude = parseTagFilters(req.body?.TagsExclude ?? req.body?.tagsexclude);
@@ -128,12 +140,18 @@ app.post('/getimageslist/query', async (req, res) => {
   if (!["clock", "batch", "glockenspiel"].includes(groupType)) {
     return res.status(400).json({ error: "group_type must be clock, batch, or glockenspiel" });
   }
+  if (clockScoped && (groupType !== "glockenspiel" || !groupSlug ||
+      (!clockSlug && (!Number.isSafeInteger(clockId) || clockId <= 0)))) {
+    return res.status(400).json({ error: "A named glockenspiel and a clock slug or ID are required." });
+  }
 
   try {
     const photos = await getPhotosByGroup({
       groupId: Number.isFinite(groupId) ? groupId : null,
       groupSlug: groupSlug || null,
       groupType,
+      clockSlug,
+      clockId: clockScoped && !clockSlug ? clockId : null,
       tagsInclude,
       tagsExclude,
     });
@@ -168,7 +186,7 @@ app.post('/getimageslist/query', async (req, res) => {
       };
     }
 
-    res.json(formatted);
+    res.json(clockScoped ? { images: formatted } : formatted);
 
   } catch (err) {
     console.error("DB query error:", err);

@@ -11,12 +11,29 @@ import { BodyData, emptyBodyData, DailyEventsObj, emptyBodiesDict, BodiesDict, I
 import { useIntervalTimestamp } from "./utils/functions";
 import { clockAppPath, useClockInstall } from "./clockApp";
 
+type GlockenspielType = "moonrise_month" | "sunset_year";
+const glockenspielOptions: ReadonlyArray<{
+  type: GlockenspielType;
+  label: string;
+  detail: string;
+}> = [
+  { type: "moonrise_month", label: "Moonrise Month", detail: "Next 30 moonrises (+2 hours)" },
+  { type: "sunset_year", label: "Sunset Year", detail: "Sunset (30 minutes prior) every day for a year, 366 frames." },
+];
+const noGlockenspielPhotos: ImagesSet = {};
+
+interface GlockenspielCatalog {
+  clockKey: string;
+  images?: Partial<Record<GlockenspielType, ImagesSet>>;
+  error?: true;
+}
 
 function App() {
   
   const [foregroundOpacity, setForegroundOpacity] = useState(70);
   const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
+  const [compactInstall, setCompactInstall] = useState(false);
   const galleryRef = useRef<HTMLElement>(null);
   const stringsRef = useRef<HTMLElement>(null);
   const glockenspielPickerButton = useRef<HTMLButtonElement>(null);
@@ -26,12 +43,11 @@ function App() {
   const [gsCurrentIndex, setGsCurrentIndex] = useState(0);
   const [glockenspielRestartKey, setGlockenspielRestartKey] = useState(0);
 
-  type GlockenspielType = 'moonrise_month' | 'sunset_year';
-  const [glockenspielType, setGlockenspielType] = useState<GlockenspielType | null>(null);
+  const [selectedGlockenspiel, setSelectedGlockenspiel] = useState<{ clockKey: string; type: GlockenspielType } | null>(null);
+  const [glockenspielCatalog, setGlockenspielCatalog] = useState<GlockenspielCatalog | null>(null);
   const [glockenspielMoments, setGlockenspielMoments] = useState<string[]>([]);
   const [glockenspielLoading, setGlockenspielLoading] = useState(false);
   const [glockenspielError, setGlockenspielError] = useState<string | null>(null);
-  const [gsImagesSet, setGsImagesSet] = useState<ImagesSet>({});
 
   
   const [searchParams] = useSearchParams();
@@ -57,11 +73,11 @@ function App() {
 
   const installPath = clockAppPath(groupSlug);
   const isInstallPage = pathname === installPath;
-  const isInstalled = isInstallPage && window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
-  const { canInstall, install, status: installStatus } = useClockInstall(
-    groupSlug,
-    isInstallPage || (pathname === "/" && Boolean(groupSlug || (!groupIdParam && !hasTagFilters))),
-  );
+  const isInstalled = window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  const installEnabled = isInstallPage || (pathname === "/" && Boolean(groupSlug || (!groupIdParam && !hasTagFilters)));
+  const { canInstall, install, installed: installComplete, isInstalling, status: installStatus } = useClockInstall(groupSlug, installEnabled);
+  const showInstallButton = canInstall || isInstalling;
+  const showInstallPanel = !compactInstall && !installComplete;
 
   const groupId = useMemo(() => {
     const parsed = Number(groupIdParam);
@@ -73,6 +89,13 @@ function App() {
     groupId,
     tagFilters,
   }), [groupSlug, groupId, tagFilters]);
+  const clockKey = JSON.stringify([groupSlug ?? groupId, tagFilters]);
+  const hasClock = Boolean(groupSlug) || groupId !== null;
+  const catalog = glockenspielCatalog?.clockKey === clockKey ? glockenspielCatalog : null;
+  const catalogLoaded = catalog?.images !== undefined;
+  const availableGlockenspielen = glockenspielOptions.filter(({ type }) => catalog?.images?.[type]);
+  const glockenspielType = selectedGlockenspiel?.clockKey === clockKey ? selectedGlockenspiel.type : null;
+  const gsImagesSet = (glockenspielType && catalog?.images?.[glockenspielType]) || noGlockenspielPhotos;
   const MagRankAllMax = useMemo(() => (
     MagRankAllMaxParam ? Number(MagRankAllMaxParam) : 350), // 350 includes 12 from Orion and 7 from Cassiopeia.
     [MagRankAllMaxParam]);
@@ -87,14 +110,6 @@ function App() {
     moonrise_month: 2.0,
     sunset_year: 0.7,
   } as const;
-  const glockenspielOptions: Array<{
-    type: GlockenspielType;
-    label: string;
-    detail: string;
-  }> = [
-    { type: "moonrise_month", label: "Moonrise Month", detail: "Next 30 moonrises (+2 hours)" },
-    { type: "sunset_year", label: "Sunset Year", detail: "Sunset (30 minutes prior) every day for a year, 366 frames." },
-  ];
   const addHours = useMemo(() => (
     addHoursParam ? Number(addHoursParam) : 0.0),
     [addHoursParam]);
@@ -184,78 +199,77 @@ function App() {
   }, [nowDaily, momentsarray_details]);
 
   useEffect(() => {
-    if (!glockenspielType) return;
-    const type = glockenspielType;
-    let cancelled = false;
+    if (!showGlockenspielPicker || !hasClock || catalogLoaded) return;
 
-    const fetchGlockenspiel = async () => {
+    const controller = new AbortController();
+    const clock = groupSlug ? { clock_slug: groupSlug } : { clock_id: groupId };
+    setGlockenspielCatalog({ clockKey });
+
+    async function loadOptions() {
+      try {
+        const entries = await Promise.all(glockenspielOptions.map(async ({ type }) => {
+          const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...clock, group_slug: type, group_type: "glockenspiel", ...tagFilters, key_by: "photo_id" }),
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error(`Glockenspiel photo lookup failed (${response.status})`);
+
+          const { images } = await response.json() as { images?: ImagesSet };
+          if (!images) throw new Error("The response did not include clock-scoped photos.");
+          const playable = Object.entries(images).filter(([, photo]) => photo.imageUrl);
+          return [type, playable.length ? Object.fromEntries(playable) : undefined] as const;
+        }));
+        if (!controller.signal.aborted) {
+          setGlockenspielCatalog({ clockKey, images: Object.fromEntries(entries) });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error("Error checking Glockenspielen for this clock:", error);
+          setGlockenspielCatalog({ clockKey, error: true });
+        }
+      }
+    }
+
+    void loadOptions();
+    return () => controller.abort();
+  }, [showGlockenspielPicker, hasClock, catalogLoaded, clockKey, groupSlug, groupId, tagFilters]);
+
+  useEffect(() => {
+    if (!glockenspielType) return;
+
+    const controller = new AbortController();
+    const awimTag = Object.values(gsImagesSet)[0]?.awimTag;
+    if (!awimTag) return;
+
+    async function loadGlockenspiel() {
       try {
         setGlockenspielLoading(true);
         setGlockenspielError(null);
 
-        const body = { group_slug: type, group_type: "glockenspiel", ...tagFilters, key_by: "photo_id" };
-        const imagesRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/getimageslist/query`, {
+        const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/awim/glockenspiel`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ type: glockenspielType, awimTag, currenttime: new Date(nowDaily).toISOString() }),
+          signal: controller.signal,
         });
+        if (!response.ok) throw new Error(`glockenspiel failed (${response.status}): ${await response.text()}`);
 
-        if (!imagesRes.ok) {
-          const errText = await imagesRes.text();
-          throw new Error(`getimageslist/query failed (${imagesRes.status}): ${errText}`);
-        }
-
-        const imagesSetLocal: ImagesSet = await imagesRes.json();
-        const photoIds = Object.keys(imagesSetLocal);
-        if (photoIds.length === 0) {
-          throw new Error("No photos matched this group.");
-        }
-
-        if (cancelled) return;
-        setGsImagesSet(imagesSetLocal);
-        setGsCurrentIndex(0);
-
-        const awimTag = imagesSetLocal[photoIds[0]]?.awimTag;
-        if (!awimTag) {
-          throw new Error("Selected glockenspiel photo is missing awimTag.");
-        }
-
-        const gsBody: Record<string, unknown> = {
-          type,
-          awimTag,
-          currenttime: new Date(nowDaily).toISOString(),
-        };
-
-        const gsRes = await fetch(`${import.meta.env.VITE_BACKEND_URL}/awim/glockenspiel`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(gsBody),
-        });
-
-        if (!gsRes.ok) {
-          const errText = await gsRes.text();
-          throw new Error(`glockenspiel failed (${gsRes.status}): ${errText}`);
-        }
-
-        const gsData = await gsRes.json();
-        if (cancelled) return;
-        setGlockenspielMoments(gsData.momentsarray ?? []);
+        const data = await response.json();
+        if (!controller.signal.aborted) setGlockenspielMoments(data.momentsarray ?? []);
       } catch (error) {
-        if (cancelled) return;
-        const msg = error instanceof Error ? error.message : String(error);
-        setGlockenspielError(msg);
+        if (controller.signal.aborted) return;
+        setGlockenspielError(error instanceof Error ? error.message : String(error));
         setGlockenspielMoments([]);
-        setGsImagesSet({});
       } finally {
-        if (!cancelled) setGlockenspielLoading(false);
+        if (!controller.signal.aborted) setGlockenspielLoading(false);
       }
-    };
+    }
 
-    fetchGlockenspiel();
-    return () => {
-      cancelled = true;
-    };
-  }, [glockenspielType, nowDaily, tagFilters]);
+    void loadGlockenspiel();
+    return () => controller.abort();
+  }, [glockenspielType, gsImagesSet, nowDaily]);
 
   const { stage, error, photoIds, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
     momentsarray_animation,
@@ -302,11 +316,10 @@ function App() {
     setShowGlockenspielPicker(false);
     glockenspielPickerButton.current?.focus();
     if (type === glockenspielType) return;
-    setGlockenspielType(type);
+    setSelectedGlockenspiel(type ? { clockKey, type } : null);
     setGlockenspielLoading(type !== null);
     setGlockenspielError(null);
     setGlockenspielMoments([]);
-    setGsImagesSet({});
     setGsCurrentIndex(0);
   }
 
@@ -397,16 +410,6 @@ function App() {
               glockenspielPickerButton.current?.focus();
             }
           }}>
-            {!isInstalled && canInstall && (
-              <button
-                type="button"
-                className="clock-install-button"
-                title="Add an app icon that opens this clock full screen"
-                onClick={install}
-              >
-                Add full-screen clock
-              </button>
-            )}
             <button
               ref={glockenspielPickerButton}
               type="button"
@@ -418,14 +421,20 @@ function App() {
             >
               <span className={`clock-chevron clock-chevron--${showGlockenspielPicker ? "right" : "left"}`} aria-hidden="true" />
             </button>
-            {!isInstalled && installStatus && <p className="clock-install-status" role="status">{installStatus}</p>}
             <div className="glockenspiel-picker" id="clock-glockenspiel-options" hidden={!showGlockenspielPicker}>
               <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
                 Clock Gallery
               </button>
               <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
               <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
-                {glockenspielOptions.map((option) => (
+                {availableGlockenspielen.length === 0 && (
+                  <p className="glockenspiel-status" role="status">
+                    {catalog?.error ? "Couldn’t check this clock."
+                      : !hasClock || catalogLoaded ? "None for this clock."
+                      : "Checking this clock…"}
+                  </p>
+                )}
+                {availableGlockenspielen.map((option) => (
                   <button
                     key={option.type}
                     type="button"
@@ -457,6 +466,34 @@ function App() {
           <ClockStrings deo={DailyEventsObj} addHours={addHours} />
           <ClockSectionButton direction="up" onClick={() => goToSection("gallery")} />
         </section>
+      )}
+      {!isInstalled && installEnabled && (showInstallPanel || showInstallButton || installStatus) && (
+        <aside className={`clock-install-offer${showInstallPanel ? " clock-install-offer--prominent" : ""}${!showInstallButton && !installStatus ? " clock-install-offer--waiting" : ""}`} aria-label="Clock installation">
+          {showInstallButton ? (
+            <button
+              type="button"
+              className="clock-install-button"
+              title="Add an app icon that opens this clock full screen"
+              aria-disabled={isInstalling}
+              onClick={install}
+            >
+              Add full-screen clock
+            </button>
+          ) : showInstallPanel && <h2 className="clock-install-mobile">Add full-screen clock</h2>}
+          {showInstallPanel && (
+            <p className="clock-install-mobile clock-install-help">
+              {showInstallButton
+                ? "Open this clock from its own icon in full-screen landscape."
+                : "If your browser offers Add to Home Screen in its menu or Share sheet, use it to open the clock full screen."}
+            </p>
+          )}
+          {installStatus && <p className="clock-install-status" role="status">{installStatus}</p>}
+          {showInstallPanel && (
+            <button type="button" className="clock-install-mobile clock-install-dismiss" onClick={() => setCompactInstall(true)}>
+              Continue in browser
+            </button>
+          )}
+        </aside>
       )}
     </main>
   );

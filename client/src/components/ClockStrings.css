@@ -66,10 +66,28 @@
 }
 
 .clock-strings-readout {
-  border-block: 1px solid var(--section-rule);
+  position: relative;
   border-inline-start: 1px solid var(--section-rule);
-  padding-block: 0.2em;
+  padding-block: calc(0.2em + 1px);
   padding-inline-start: clamp(0.4rem, 1vw, 0.9rem);
+}
+
+.clock-strings-readout::before,
+.clock-strings-readout::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  width: clamp(0.75rem, 2.5vw, 1.5rem);
+  height: 1px;
+  background: var(--section-rule);
+}
+
+.clock-strings-readout::before {
+  inset-block-start: 0;
+}
+
+.clock-strings-readout::after {
+  inset-block-end: 0;
 }
 
 .clock-strings-section p {

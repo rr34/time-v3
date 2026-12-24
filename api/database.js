@@ -19,7 +19,17 @@ const pool = mysql.createPool({
 
 export const closeDatabase = () => pool.end();
 
-export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock", tagsInclude = [], tagsExclude = [] }) {
+export async function getPublicClockName(slug) {
+  const [[clock]] = await pool.execute(`
+    SELECT GroupName AS name
+    FROM photos_groups
+    WHERE GroupSlug = ? AND GroupType = 'clock' AND OwnerKey IS NULL
+    ORDER BY group_id LIMIT 1
+  `, [slug]);
+  return clock?.name?.trim() || null;
+}
+
+export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock", clockSlug, clockId, tagsInclude = [], tagsExclude = [] }) {
   const slug = groupSlug?.trim();
   const hasGroup = Boolean(slug) || Number.isFinite(groupId);
   if (!hasGroup && !tagsInclude.length && !tagsExclude.length) return [];
@@ -28,6 +38,13 @@ export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock"
     ? `AND ${slug ? "g.GroupSlug" : "g.group_id"} = ? AND g.GroupType = ?`
     : "AND g.GroupType = 'clock'";
   const groupParams = hasGroup ? [slug || groupId, groupType] : [];
+  const hasClockScope = Boolean(clockSlug) || Number.isFinite(clockId);
+  const clockFilter = hasClockScope ? `AND EXISTS (
+    SELECT 1 FROM photos_groups_join cg
+    JOIN photos_groups c ON c.group_id = cg.GroupID
+    WHERE cg.PhotoID = p.photo_id AND c.OwnerKey IS NULL AND c.GroupType = 'clock'
+      AND ${clockSlug ? "c.GroupSlug" : "c.group_id"} = ?
+  )` : "";
   const tagMembership = `(
     SELECT 1 FROM photos_groups_join tm
     JOIN photos_groups tg ON tg.group_id = tm.GroupID AND tg.GroupType = 'tag' AND tg.OwnerKey IS NULL
@@ -47,12 +64,14 @@ export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock"
       WHERE pg.PhotoID = p.photo_id AND g.OwnerKey IS NULL
       ${groupFilter}
     )
+    ${clockFilter}
     ${tagFilters}
     ORDER BY p.photo_id
     LIMIT 100
   `;
 
-  const [rows] = await pool.query(query, [...groupParams, ...tagsInclude, ...tagsExclude]);
+  const clockParams = hasClockScope ? [clockSlug || clockId] : [];
+  const [rows] = await pool.query(query, [...groupParams, ...clockParams, ...tagsInclude, ...tagsExclude]);
   return rows;
 }
 
