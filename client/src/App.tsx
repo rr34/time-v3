@@ -397,54 +397,56 @@ function App() {
               glockenspielPickerButton.current?.focus();
             }
           }}>
-            <div className="clock-gallery-actions">
-              {!isInstalled && canInstall && (
-                <button
-                  type="button"
-                  className="clock-install-button"
-                  title="Add an app icon that opens this clock full screen"
-                  onClick={install}
-                >
-                  Add full-screen clock
-                </button>
-              )}
+            {!isInstalled && canInstall && (
               <button
-                ref={glockenspielPickerButton}
                 type="button"
-                className="clock-glockenspiel-toggle"
-                aria-expanded={showGlockenspielPicker}
-                aria-controls="clock-glockenspiel-options"
-                onClick={() => setShowGlockenspielPicker((open) => !open)}
+                className="clock-install-button"
+                title="Add an app icon that opens this clock full screen"
+                onClick={install}
               >
-                Glockenspielen <span aria-hidden="true">⌄</span>
+                Add full-screen clock
               </button>
-            </div>
+            )}
+            <button
+              ref={glockenspielPickerButton}
+              type="button"
+              className="clock-icon-button clock-glockenspiel-toggle"
+              aria-label="Gallery and Glockenspielen options"
+              aria-expanded={showGlockenspielPicker}
+              aria-controls="clock-glockenspiel-options"
+              onClick={() => setShowGlockenspielPicker((open) => !open)}
+            >
+              <span className={`clock-chevron clock-chevron--${showGlockenspielPicker ? "right" : "left"}`} aria-hidden="true" />
+            </button>
             {!isInstalled && installStatus && <p className="clock-install-status" role="status">{installStatus}</p>}
             <div className="glockenspiel-picker" id="clock-glockenspiel-options" hidden={!showGlockenspielPicker}>
               <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
                 Clock Gallery
               </button>
-              {glockenspielOptions.map((option) => (
-                <button
-                  key={option.type}
-                  type="button"
-                  className="glockenspiel-option"
-                  aria-pressed={glockenspielType === option.type}
-                  onClick={() => selectGlockenspiel(option.type)}
-                >
-                  <span>{option.label}</span>
-                  <small>{option.detail}</small>
-                </button>
-              ))}
-              {canRestartGlockenspiel && (
-                <button type="button" className="glockenspiel-option" onClick={() => {
-                  setGlockenspielRestartKey((key) => key + 1);
-                  setShowGlockenspielPicker(false);
-                  glockenspielPickerButton.current?.focus();
-                }}>
-                  Restart Glockenspiel
-                </button>
-              )}
+              <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
+              <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
+                {glockenspielOptions.map((option) => (
+                  <button
+                    key={option.type}
+                    type="button"
+                    className="glockenspiel-option"
+                    aria-pressed={glockenspielType === option.type}
+                    onClick={() => selectGlockenspiel(option.type)}
+                  >
+                    <span>{option.label}</span>
+                    <small>{option.detail}</small>
+                  </button>
+                ))}
+                {canRestartGlockenspiel && (
+                  <button type="button" className="glockenspiel-option" onClick={() => {
+                    setGlockenspielRestartKey((key) => key + 1);
+                    setShowGlockenspielPicker(false);
+                    glockenspielPickerButton.current?.focus();
+                  }}>
+                    Restart Glockenspiel
+                  </button>
+                )}
+              </div>
             </div>
           </div>
           <ClockSectionButton direction="down" onClick={() => goToSection("strings")} />

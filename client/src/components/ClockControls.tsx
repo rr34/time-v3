@@ -22,11 +22,11 @@ export function GalleryControls({ opacity, onOpacityChange, onPrevious, onNext, 
         onChange={(event) => onOpacityChange(event.currentTarget.valueAsNumber)}
       />
       <div className="clock-photo-navigation" role="group" aria-label="Gallery photos">
-        <button type="button" className="clock-arrow-button" aria-label="Previous photo" onClick={onPrevious} disabled={!canChangePhoto}>
-          <span aria-hidden="true">←</span>
+        <button type="button" className="clock-icon-button" aria-label="Previous photo" onClick={onPrevious} disabled={!canChangePhoto}>
+          <span className="clock-chevron clock-chevron--left" aria-hidden="true" />
         </button>
-        <button type="button" className="clock-arrow-button" aria-label="Next photo" onClick={onNext} disabled={!canChangePhoto}>
-          <span aria-hidden="true">→</span>
+        <button type="button" className="clock-icon-button" aria-label="Next photo" onClick={onNext} disabled={!canChangePhoto}>
+          <span className="clock-chevron clock-chevron--right" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -35,9 +35,13 @@ export function GalleryControls({ opacity, onOpacityChange, onPrevious, onNext, 
 
 export function ClockSectionButton({ direction, onClick }: { direction: "up" | "down"; onClick: () => void }) {
   return (
-    <button type="button" className={`clock-section-button clock-section-button--${direction}`} onClick={onClick}>
-      {direction === "down" ? "Clock Strings" : "Clock Gallery"}
-      <span className="clock-section-chevron" aria-hidden="true" />
+    <button
+      type="button"
+      className={`clock-icon-button clock-section-button clock-section-button--${direction}`}
+      aria-label={direction === "down" ? "Show Sun and Moon details" : "Return to clock gallery"}
+      onClick={onClick}
+    >
+      <span className={`clock-chevron clock-chevron--${direction}`} aria-hidden="true" />
     </button>
   );
 }

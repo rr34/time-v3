@@ -33,8 +33,10 @@ body:has(.clock-app-installed) {
 
 .clock-app-gallery,
 .clock-app-strings {
-  --clock-edge: clamp(0.65rem, 2vw, 1.7rem);
+  --clock-edge: clamp(0.45rem, 1.25vw, 1rem);
   --clock-right: max(var(--clock-edge), env(safe-area-inset-right));
+  --clock-top: max(var(--clock-edge), env(safe-area-inset-top));
+  --clock-control-size: clamp(2.75rem, 6vw, 3rem);
   position: relative;
   min-height: 100dvh;
   scroll-snap-align: start;
@@ -86,23 +88,23 @@ body:has(.clock-app-installed) {
 
 /* Clock controls */
 .clock-gallery-controls {
-  --clock-arrow-size: clamp(3.25rem, 7vw, 3.875rem);
-  --clock-arrow-gap: clamp(0.35rem, 0.8vw, 0.6rem);
+  --clock-control-gap: 0.375rem;
+  --clock-navigation-half: calc(var(--clock-control-size) + var(--clock-control-gap) / 2);
+  --clock-slider-space: calc(var(--clock-top) + var(--clock-control-size) + var(--clock-navigation-half) + 1rem);
+  --clock-navigation-center: max(50dvh, calc(var(--clock-slider-space) + 2.25rem));
   position: absolute;
   z-index: 2;
-  inset-block-start: 50%;
+  inset-block-start: var(--clock-navigation-center);
   inset-inline-end: var(--clock-right);
   transform: translateY(-50%);
 }
 
 .clock-photo-navigation {
-  display: flex;
-  gap: var(--clock-arrow-gap);
+  display: grid;
+  gap: var(--clock-control-gap);
 }
 
-.clock-arrow-button,
-.clock-section-button,
-.clock-glockenspiel-toggle,
+.clock-icon-button,
 .clock-install-button {
   min-height: 44px;
   border: 1px solid #ffffff35;
@@ -113,32 +115,28 @@ body:has(.clock-app-installed) {
   transition: background-color 160ms ease, border-color 160ms ease;
 }
 
-.clock-arrow-button:hover,
-.clock-section-button:hover,
-.clock-glockenspiel-toggle:hover,
+.clock-icon-button:hover,
 .clock-install-button:hover,
 .clock-glockenspiel-toggle[aria-expanded="true"] {
   border-color: #ffffff65;
   background: #2f2e2d;
 }
 
-.clock-arrow-button {
+.clock-icon-button {
   display: grid;
   place-items: center;
-  width: var(--clock-arrow-size);
-  height: var(--clock-arrow-size);
+  width: var(--clock-control-size);
+  height: var(--clock-control-size);
   padding: 0;
   box-shadow: 0 2px 8px #0006;
-  font-size: clamp(1.55rem, 3vw, 1.9rem);
-  line-height: 1;
 }
 
-.clock-arrow-button:disabled {
+.clock-icon-button:disabled {
   opacity: 0.42;
   cursor: default;
 }
 
-.clock-arrow-button:disabled:hover {
+.clock-icon-button:disabled:hover {
   border-color: #ffffff35;
   background: #171717db;
 }
@@ -152,7 +150,7 @@ body:has(.clock-app-installed) {
   direction: rtl;
   width: 44px;
   height: clamp(2.75rem, 21dvh, 8rem);
-  max-height: max(2.5rem, calc(50dvh - var(--clock-arrow-size) / 2 - 4rem));
+  max-height: calc(var(--clock-navigation-center) - var(--clock-slider-space));
   margin: 0;
   accent-color: #575553;
   color-scheme: dark;
@@ -164,11 +162,6 @@ body:has(.clock-app-installed) {
   position: absolute;
   z-index: 3;
   inset-inline-end: var(--clock-right);
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.4rem 1rem;
-  font-size: 0.875rem;
 }
 
 .clock-section-button--down {
@@ -176,21 +169,30 @@ body:has(.clock-app-installed) {
 }
 
 .clock-section-button--up {
-  top: max(var(--clock-edge), env(safe-area-inset-top));
+  top: var(--clock-top);
 }
 
-.clock-section-chevron {
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-block-start: -0.2rem;
+.clock-chevron {
+  width: 0.55rem;
+  height: 0.55rem;
   border: solid currentColor;
   border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
 }
 
-.clock-section-button--up .clock-section-chevron {
-  margin-block-start: 0.2rem;
-  transform: rotate(225deg);
+.clock-chevron--left {
+  transform: translateX(1.5px) rotate(135deg);
+}
+
+.clock-chevron--right {
+  transform: translateX(-1.5px) rotate(-45deg);
+}
+
+.clock-chevron--down {
+  transform: translateY(-1.5px) rotate(45deg);
+}
+
+.clock-chevron--up {
+  transform: translateY(1.5px) rotate(225deg);
 }
 
 .clock-app-installed .clock-section-button {
@@ -219,30 +221,25 @@ body:has(.clock-app-installed) {
 .clock-gallery-options {
   position: absolute;
   z-index: 4;
-  top: max(var(--clock-edge), env(safe-area-inset-top));
+  top: var(--clock-top);
   inset-inline-end: var(--clock-right);
-  max-width: calc(100% - 2 * var(--clock-edge));
-  text-align: end;
 }
 
-.clock-gallery-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-
-.clock-glockenspiel-toggle,
 .clock-install-button {
+  position: absolute;
+  top: 0;
+  inset-inline-end: calc(100% + 0.5rem);
+  height: var(--clock-control-size);
   padding: 0.35rem 0.85rem;
   font-size: 0.8rem;
-}
-
-.clock-glockenspiel-toggle span {
-  margin-inline-start: 0.25em;
+  white-space: nowrap;
 }
 
 .clock-install-status {
+  position: absolute;
+  inset-inline-end: calc(100% + 0.5rem);
+  width: max-content;
+  max-width: 14rem;
   margin: 0.5rem 0 0;
   color: #ded6c8;
   font-size: 0.8rem;
@@ -250,11 +247,15 @@ body:has(.clock-app-installed) {
 }
 
 .glockenspiel-picker {
+  position: absolute;
+  top: 0;
+  inset-inline-end: calc(100% + 0.5rem);
   display: grid;
   gap: 0.25rem;
-  max-height: calc(100dvh - 4.75rem);
+  box-sizing: border-box;
+  width: min(15rem, calc(100vw - var(--clock-right) - var(--clock-control-size) - 0.75rem));
+  max-height: calc(100dvh - var(--clock-top) - 0.5rem);
   overflow: auto;
-  margin-top: 0.5rem;
   padding: 0.4rem;
   border: 1px solid #ffffff35;
   border-radius: 0.9rem;
@@ -264,6 +265,21 @@ body:has(.clock-app-installed) {
 
 .glockenspiel-picker[hidden] {
   display: none;
+}
+
+.glockenspiel-heading {
+  margin: 0.25rem 0.65rem 0;
+  border-block-start: 1px solid #ffffff25;
+  padding-block-start: 0.55rem;
+  color: #c2beb6;
+  font-size: 0.72rem;
+  font-weight: 500;
+  text-align: start;
+}
+
+.glockenspiel-choices {
+  display: grid;
+  gap: 0.25rem;
 }
 
 .glockenspiel-option {
@@ -285,10 +301,4 @@ body:has(.clock-app-installed) {
 
 .glockenspiel-option small {
   color: #c2beb6;
-}
-
-@media (max-width: 36rem) {
-  .clock-section-button--down {
-    bottom: calc(var(--clock-edge) + 1.5rem);
-  }
 }
