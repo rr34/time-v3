@@ -45,3 +45,36 @@ export function ClockSectionButton({ direction, onClick }: { direction: "up" | "
     </button>
   );
 }
+import { useState } from "react";
+import { clockShareUrl } from "../clockApp";
+
+
+export function CopyClockLink() {
+  const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | null>(null);
+  const link = clockShareUrl(window.location.href);
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("manual");
+    }
+  }
+
+  return (
+    <div className="clock-share">
+      <button type="button" className="glockenspiel-option clock-copy-link" onClick={copyLink}>
+        <span className="clock-share-icon" aria-hidden="true" />
+        Copy link to this clock
+      </button>
+      {copyStatus === "copied" && <p className="glockenspiel-status" role="status">Link copied.</p>}
+      {copyStatus === "manual" && (
+        <label className="clock-share-manual">
+          Copy this link manually
+          <input type="url" readOnly value={link} onFocus={(event) => event.currentTarget.select()} />
+        </label>
+      )}
+    </div>
+  );
+}

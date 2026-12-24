@@ -8,6 +8,12 @@ export function clockAppPath(clock: string | null) {
   return clock ? `/clock-app/clock-${encodeURIComponent(clock)}/` : "/clock-app/home/";
 }
 
+export function clockShareUrl(href: string) {
+  const url = new URL(href);
+  if (url.pathname.startsWith("/clock-app/")) url.pathname = "/";
+  return url.href;
+}
+
 export function useClockInstall(clock: string | null, enabled: boolean) {
   const deferredPrompt = useRef<ClockInstallPrompt | null>(null);
   const installing = useRef(false);

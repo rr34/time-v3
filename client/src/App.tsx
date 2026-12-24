@@ -5,7 +5,7 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import './App.css';
 import ClockStrings from "./components/ClockStrings";
 import ClockGallery from './components/ClockGallery';
-import { ClockSectionButton, GalleryControls } from "./components/ClockControls";
+import { ClockSectionButton, CopyClockLink, GalleryControls } from "./components/ClockControls";
 import { useClockGalleryData } from "./utils/useClockGalleryData";
 import { BodyData, emptyBodyData, DailyEventsObj, emptyBodiesDict, BodiesDict, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
@@ -436,13 +436,13 @@ function App() {
             <button
               ref={glockenspielPickerButton}
               type="button"
-              className="clock-icon-button clock-glockenspiel-toggle"
-              aria-label="Gallery and Glockenspielen options"
+              className="clock-icon-button clock-menu-toggle"
+              aria-label="Clock options"
               aria-expanded={showGlockenspielPicker}
               aria-controls="clock-glockenspiel-options"
               onClick={() => setShowGlockenspielPicker((open) => !open)}
             >
-              <span className={`clock-chevron clock-chevron--${showGlockenspielPicker ? "right" : "left"}`} aria-hidden="true" />
+              <span className="clock-menu-dots" aria-hidden="true" />
             </button>
             <div className="glockenspiel-picker" id="clock-glockenspiel-options" hidden={!showGlockenspielPicker}>
               {!isInstalled && (
@@ -475,6 +475,7 @@ function App() {
               <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
                 Clock Gallery
               </button>
+              {showGlockenspielPicker && <CopyClockLink />}
               <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
               <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
                 {availableGlockenspielen.length === 0 && (
