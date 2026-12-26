@@ -121,6 +121,8 @@ const ClockStrings = ({ deo, addHours, locationName }: ClockStringsProps) => {
   const twilight = typeof sunArtifaes?.[detailIndex] === "number"
     ? getSunTwilightString(sunArtifaes, detailIndex)
     : null;
+  const dateLabel = formatIndustrialDate(nowSecond, false);
+  const contextLine = [locationName, dateLabel, twilight ?? "Loading…"].filter(Boolean).join(" · ");
 
   let sunEvents: ReactNode = null;
   let dayNightLength: ReactNode = null;
@@ -234,9 +236,7 @@ const ClockStrings = ({ deo, addHours, locationName }: ClockStringsProps) => {
         <section className="clock-strings-section clock-strings-section--sun" aria-labelledby="clock-strings-sun">
           <h2 id="clock-strings-sun">Sun</h2>
           <div className="clock-strings-readout">
-            <p className="clock-strings-twilight">
-              {twilight ? `${twilight}${locationName ? ` in ${locationName}` : ""}` : "Loading…"}
-            </p>
+            <p className="clock-strings-twilight">{contextLine}</p>
             <p className="clock-strings-coordinates">
               <span>Azimuth <ClockValue value={sun?.azimuths?.[detailIndex]} degrees /></span>
               <span>Artifae <ClockValue value={sunArtifaes?.[detailIndex]} degrees /></span>

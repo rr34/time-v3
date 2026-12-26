@@ -38,6 +38,8 @@
   --readout-depth: #5f301b;
   --readout-unit: #ebbc89;
   --section-rule: #78513a;
+  --selection-background: #ffc369;
+  --selection-color: #211305;
 }
 
 .clock-strings-section--moon {
@@ -47,6 +49,15 @@
   --readout-depth: #3b4250;
   --readout-unit: #bbc4d2;
   --section-rule: #505866;
+  --selection-background: #bacdff;
+  --selection-color: #121a35;
+}
+
+.clock-strings-section::selection,
+.clock-strings-section *::selection {
+  background-color: var(--selection-background);
+  color: var(--selection-color);
+  text-shadow: none;
 }
 
 .clock-strings-section + .clock-strings-section {
