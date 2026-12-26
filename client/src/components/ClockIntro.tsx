@@ -300,7 +300,7 @@ function ClockIntro({ stage, photo, imageSrc, moments, astroData, bodies, MagRan
                     animationDuration: `${PLACEMENT_MS}ms`,
                   } as CSSProperties}>
                     <circle r={fontSize * 0.15} />
-                    <text x={fontSize * 0.5} y={fontSize * 0.3} fontSize={fontSize}>
+                    <text className="clock-celestial-label" x={fontSize * 0.5} y={fontSize * 0.3} fontSize={fontSize}>
                       {body.ReadableName?.trim() || id} · {formatAngle(body.azimuths?.[0])} / {formatAngle(body.artifaes?.[0])} → {Math.round(x)}, {Math.round(y)} px
                     </text>
                   </g>

@@ -1,13 +1,14 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useEffect } from "react";
 import type { CSSProperties } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import './App.css';
 import ClockStrings from "./components/ClockStrings";
 import ClockGallery from './components/ClockGallery';
+import ClockDirectory from "./components/ClockDirectory";
 import { ClockSectionButton, CopyClockLink, GalleryControls } from "./components/ClockControls";
 import { useClockGalleryData } from "./utils/useClockGalleryData";
-import { BodyData, emptyBodyData, DailyEventsObj, emptyBodiesDict, BodiesDict, ImagesSet } from "./types/interfaces";
+import { DailyEventsObj, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
 import { clockAppPath, useClockInstall } from "./clockApp";
 
@@ -29,8 +30,36 @@ interface GlockenspielCatalog {
 }
 
 function App() {
+  const [searchParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const groupSlug = (searchParams.get("clock") ?? searchParams.get("group_slug"))?.trim() || null;
+  const parsedGroupId = Number(searchParams.get("group_id"));
+  const explicitGroupId = Number.isFinite(parsedGroupId) && parsedGroupId > 0 ? parsedGroupId : null;
+  const tagsIncludeParam = searchParams.get("tagsinclude");
+  const tagsExcludeParam = searchParams.get("tagsexclude");
+  const tagFilters = useMemo(() => ({
+    TagsInclude: (tagsIncludeParam ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
+    TagsExclude: (tagsExcludeParam ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
+  }), [tagsIncludeParam, tagsExcludeParam]);
+  const hasTagFilters = tagFilters.TagsInclude.length > 0 || tagFilters.TagsExclude.length > 0;
+
+  if (pathname === "/" && !groupSlug && explicitGroupId === null && !hasTagFilters) {
+    return <ClockDirectory />;
+  }
+
+  return <ClockView groupSlug={groupSlug} groupId={explicitGroupId ?? (hasTagFilters ? null : 1)} tagFilters={tagFilters} />;
+}
+
+interface ClockViewProps {
+  groupSlug: string | null;
+  groupId: number | null;
+  tagFilters: { TagsInclude: string[]; TagsExclude: string[] };
+}
+
+function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   
   const [foregroundOpacity, setForegroundOpacity] = useState(70);
+  const [highContrast, setHighContrast] = useState(false);
   const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [compactInstall, setCompactInstall] = useState(false);
@@ -39,6 +68,10 @@ function App() {
   const galleryRef = useRef<HTMLElement>(null);
   const stringsRef = useRef<HTMLElement>(null);
   const glockenspielPickerButton = useRef<HTMLButtonElement>(null);
+  const menuPanelRef = useRef<HTMLDivElement>(null);
+  const menuScrollRef = useRef<HTMLDivElement>(null);
+  const menuContentRef = useRef<HTMLDivElement>(null);
+  const [menuScrollCue, setMenuScrollCue] = useState<"more" | "top" | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [galleryIntroSeen, setGalleryIntroSeen] = useState(false);
   const completeGalleryIntro = useCallback(() => setGalleryIntroSeen(true), []);
@@ -54,30 +87,16 @@ function App() {
   
   const [searchParams] = useSearchParams();
   const { pathname } = useLocation();
-  const groupIdParam = searchParams.get("group_id");
-  const groupSlugParam = searchParams.get("clock") ?? searchParams.get("group_slug");
-  const tagsIncludeParam = searchParams.get("tagsinclude");
-  const tagsExcludeParam = searchParams.get("tagsexclude");
-  const tagFilters = useMemo(() => ({
-    TagsInclude: (tagsIncludeParam ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
-    TagsExclude: (tagsExcludeParam ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
-  }), [tagsIncludeParam, tagsExcludeParam]);
-  const hasTagFilters = tagFilters.TagsInclude.length > 0 || tagFilters.TagsExclude.length > 0;
   const MagRankAllMaxParam = searchParams.get("magrankallmax");
   const RepeatLimitParam = searchParams.get("frameduration");
   const frameDurationParam = searchParams.get("frameduration");
   const addHoursParam = searchParams.get("addhours");
   
-  const groupSlug = useMemo(() => {
-    const trimmed = groupSlugParam?.trim();
-    return trimmed ? trimmed : null;
-  }, [groupSlugParam]);
-
   const installPath = clockAppPath(groupSlug);
   const isInstallPage = pathname === installPath;
   const isInstalled = window.matchMedia("(display-mode: standalone)").matches
     || (isInstallPage && !browserFullscreen && window.matchMedia("(display-mode: fullscreen)").matches);
-  const installEnabled = isInstallPage || (pathname === "/" && Boolean(groupSlug || (!groupIdParam && !hasTagFilters)));
+  const installEnabled = isInstallPage || (pathname === "/" && Boolean(groupSlug));
   const { canInstall, install, installed: installComplete, isInstalling, manifestStatus, status: installStatus } = useClockInstall(groupSlug, installEnabled);
   const showInstallButton = canInstall || isInstalling;
   const showInstallPanel = showInstallButton && !compactInstall && !showGlockenspielPicker && !browserFullscreen;
@@ -90,11 +109,40 @@ function App() {
     return () => document.removeEventListener("fullscreenchange", updateFullscreen);
   }, []);
 
-  const groupId = useMemo(() => {
-    const parsed = Number(groupIdParam);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    return hasTagFilters ? null : 1;
-  }, [groupIdParam, hasTagFilters]);
+  useEffect(() => {
+    const panel = menuPanelRef.current;
+    const scrollArea = menuScrollRef.current;
+    const content = menuContentRef.current;
+    if (!showGlockenspielPicker || !panel || !scrollArea || !content) return;
+
+    const updateScrollCue = () => {
+      // Compare against the whole panel so the button itself can't cause overflow.
+      if (scrollArea.scrollHeight <= panel.clientHeight + 1) {
+        setMenuScrollCue(null);
+      } else {
+        const remaining = scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop;
+        setMenuScrollCue(remaining > 1 ? "more" : "top");
+      }
+    };
+    const observer = new ResizeObserver(updateScrollCue);
+    observer.observe(scrollArea);
+    observer.observe(content);
+    scrollArea.addEventListener("scroll", updateScrollCue, { passive: true });
+    updateScrollCue();
+    return () => {
+      observer.disconnect();
+      scrollArea.removeEventListener("scroll", updateScrollCue);
+    };
+  }, [showGlockenspielPicker]);
+
+  function scrollClockMenu() {
+    const scrollArea = menuScrollRef.current;
+    if (!scrollArea) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    const top = menuScrollCue === "top" ? 0 : scrollArea.scrollTop + Math.max(1, scrollArea.clientHeight - 32);
+    scrollArea.scrollTo({ top, behavior });
+  }
+
   const groupQuery = useMemo(() => ({
     groupSlug,
     groupId,
@@ -150,65 +198,6 @@ function App() {
     return arr;
   }, [now15Min])
  
-    // initialize daily events object
-    const [DailyEventsObj, setDailyEventsObj] = useState<DailyEventsObj>({ sundaily: [0], sundailydata: emptyBodyData, moondaily: [0], moondailydata: emptyBodyData, nearestnew: 0, nearestnewangle: 0, nearestfull: 0, nearestfullangle: 0, momentsarrayDetails: [0], sunmoonDetails: emptyBodiesDict });
-  
-    useEffect(() => {
-      // initialize location variables. todo get the location(s) and MSL from the photo metadata
-      const clockLatLong: number[] = [40.229,-83.2092];
-      const clockMSL: number = 280;
-      
-      const fetchDailyEvents = async () => {
-        try {
-          const requestOptions = {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ location: clockLatLong, elevation: clockMSL, currenttime: new Date(nowDaily), nowmoments_clockstrings: momentsarray_details }),
-          };
-          
-        const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/awim/getevents`, requestOptions);
-        if (!response.ok) {
-          const errText = await response.text();
-          throw new Error(`getevents failed (${response.status}): ${errText}`);
-        }
-        const data = await response.json();
-        
-        const sundaily_strings: string[] = data['sundaily'];
-        const sundaily_ms: number[] = sundaily_strings.map(str => new Date(str).getTime());
-        const sundailydata: BodyData = data['sundailydata']
-        
-        const moondaily_strings: string[] = data['moondaily'];
-        const moondaily_ms: number[] = moondaily_strings.map(str => new Date(str).getTime());
-        const moondailydata: BodyData = data['moondailydata']
-
-        const newmoon_time: string = data['newmoon time'];
-        const newmoon_angle: number = Math.round(data['newmoon angle'] * 100) / 100;
-
-        const fullmoon_time: string = data['fullmoon time'];
-        const fullmoon_angle: number = Math.round(data['fullmoon angle'] * 100) / 100;
-
-        const sunmoonDetails: BodiesDict = data['sunmoon_details']
-
-        setDailyEventsObj({
-          sundaily: sundaily_ms,
-          sundailydata: sundailydata,
-          moondaily: moondaily_ms,
-          moondailydata: moondailydata,
-          nearestnew: new Date(newmoon_time).getTime(),
-          nearestnewangle: newmoon_angle,
-          nearestfull: new Date(fullmoon_time).getTime(),
-          nearestfullangle: fullmoon_angle,
-          momentsarrayDetails: momentsarray_details.map(d => Date.parse(d)),
-          sunmoonDetails: sunmoonDetails,
-        });
-      } catch (error) {
-        console.error("Error fetching daily events:", error);
-      }
-    };
-
-    fetchDailyEvents();
-  }, [nowDaily, momentsarray_details]);
-
   useEffect(() => {
     if (!showGlockenspielPicker || !hasClock || catalogLoaded) return;
 
@@ -308,6 +297,68 @@ function App() {
   const activeImages = glockenspielType ? gsImagesSet : imagesSet;
   const setActiveIndex = glockenspielType ? setGsCurrentIndex : setCurrentIndex;
   const playableIndices = activePhotoIds.flatMap((id, index) => activeImages[id]?.imageUrl ? [index] : []);
+  const activeIndex = glockenspielType ? gsCurrentIndex : currentIndex;
+  const playableIndex = playableIndices.find((index) => index >= activeIndex % activePhotoIds.length) ?? playableIndices[0];
+  const activePhoto = activeImages[activePhotoIds[playableIndex]];
+  const photoCoordinates = activePhoto?.awimTag["awim Location Coordinates"];
+  const townSquare = activePhoto?.townSquare;
+  const [latitude, longitude] = townSquare?.latitude != null && townSquare.longitude != null
+    ? [townSquare.latitude, townSquare.longitude]
+    : photoCoordinates ?? [];
+  const photoElevation = activePhoto?.awimTag["awim Location MSL"];
+  const elevation = typeof photoElevation === "number" && Number.isFinite(photoElevation) && photoElevation !== -999.9
+    ? photoElevation : 0;
+  const validLocation = typeof latitude === "number" && Math.abs(latitude) <= 90
+    && typeof longitude === "number" && Math.abs(longitude) <= 180;
+  const locationKey = validLocation ? JSON.stringify([latitude, longitude, elevation]) : null;
+  const [dailyEvents, setDailyEvents] = useState<{ locationKey: string; data: DailyEventsObj | null } | null>(null);
+
+  useEffect(() => {
+    if (locationKey === null) return;
+    const controller = new AbortController();
+
+    async function fetchDailyEvents(key: string) {
+      try {
+        const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/awim/getevents`, {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            location: [latitude, longitude],
+            elevation,
+            currenttime: new Date(nowDaily),
+            nowmoments_clockstrings: momentsarray_details,
+          }),
+        });
+        if (!response.ok) throw new Error(`getevents failed (${response.status}): ${await response.text()}`);
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        setDailyEvents({
+          locationKey: key,
+          data: {
+            sundaily: data.sundaily.map(Date.parse),
+            sundailydata: data.sundailydata,
+            moondaily: data.moondaily.map(Date.parse),
+            moondailydata: data.moondailydata,
+            nearestnew: Date.parse(data["newmoon time"]),
+            nearestnewangle: Math.round(data["newmoon angle"] * 100) / 100,
+            nearestfull: Date.parse(data["fullmoon time"]),
+            nearestfullangle: Math.round(data["fullmoon angle"] * 100) / 100,
+            momentsarrayDetails: momentsarray_details.map(Date.parse),
+            sunmoonDetails: data.sunmoon_details,
+          },
+        });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error("Error fetching daily events:", error);
+        setDailyEvents({ locationKey: key, data: null });
+      }
+    }
+
+    void fetchDailyEvents(locationKey);
+    return () => controller.abort();
+  }, [locationKey, latitude, longitude, elevation, nowDaily, momentsarray_details]);
+
   const canChangePhoto = (glockenspielType ? gsStage === "ready" && !glockenspielLoading && !glockenspielError : stage === "ready" && !error)
     && playableIndices.length > 1;
   const canRestartGlockenspiel = glockenspielType !== null && gsStage === "ready"
@@ -414,7 +465,7 @@ function App() {
       {(isInstalled || !showStrings) && (
         <section
           ref={galleryRef}
-          className="clock-app-gallery"
+          className={`clock-app-gallery${highContrast ? " clock-app-gallery--high-contrast" : ""}`}
           tabIndex={-1}
           aria-label="Clock Gallery"
           style={{ "--foreground-opacity": foregroundOpacity / 100 } as CSSProperties}
@@ -444,69 +495,85 @@ function App() {
             >
               <span className="clock-menu-dots" aria-hidden="true" />
             </button>
-            <div className="glockenspiel-picker" id="clock-glockenspiel-options" hidden={!showGlockenspielPicker}>
-              {!isInstalled && (
-                <p className="clock-fullscreen-shortcut"><kbd>{fullscreenShortcut}</kbd> for full screen</p>
+            <div ref={menuPanelRef} className="glockenspiel-picker" id="clock-glockenspiel-options" hidden={!showGlockenspielPicker}>
+              <div ref={menuScrollRef} className="clock-menu-scroll" role="region" aria-label="Clock menu items"
+                tabIndex={menuScrollCue ? 0 : -1}>
+                <div ref={menuContentRef} className="clock-menu-content">
+                  {!isInstalled && (
+                    <p className="clock-fullscreen-shortcut"><kbd>{fullscreenShortcut}</kbd> for full screen</p>
+                  )}
+                  <div className="clock-menu-fullscreen">
+                    <h2>Full screen</h2>
+                    {isInstalled || installComplete ? (
+                      <p>{isInstalled ? "This clock is running as an app." : "This clock was installed. Open it from its app icon."}</p>
+                    ) : showInstallButton ? (
+                      <button type="button" className="glockenspiel-option clock-menu-install" aria-disabled={isInstalling} onClick={install}>
+                        Click here for full screen
+                      </button>
+                    ) : (
+                      <p role="status">
+                        {!installEnabled ? "Use a clock’s public link to install it."
+                          : manifestStatus === "checking" ? "Checking whether this clock can be installed…"
+                          : manifestStatus === "unavailable" ? "The clock’s install details couldn’t be loaded."
+                          : "The browser hasn’t offered installation. If the clock is already installed, open it from its app icon."}
+                      </p>
+                    )}
+                    {!isInstalled && (browserFullscreen || (!showInstallButton && document.fullscreenEnabled)) && (
+                      <button type="button" className="glockenspiel-option" onClick={toggleBrowserFullscreen}>
+                        {browserFullscreen ? "Exit browser full screen" : "View full screen in this tab"}
+                      </button>
+                    )}
+                    {!installComplete && installStatus && <p role="status">{installStatus}</p>}
+                    {fullscreenError && <p role="status">{fullscreenError}</p>}
+                  </div>
+                  <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
+                    Clock Gallery
+                  </button>
+                  {showGlockenspielPicker && <CopyClockLink />}
+                  <button type="button" className="glockenspiel-option clock-label-contrast" aria-pressed={highContrast}
+                    onClick={() => setHighContrast((enabled) => !enabled)}>
+                    High-contrast labels <small aria-hidden="true">{highContrast ? "On" : "Off"}</small>
+                  </button>
+                  {!isInstalled && <Link className="glockenspiel-option clock-directory-link" to="/">Browse public clocks</Link>}
+                  <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
+                  <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
+                    {availableGlockenspielen.length === 0 && (
+                      <p className="glockenspiel-status" role="status">
+                        {catalog?.error ? "Couldn’t check this clock."
+                          : !hasClock || catalogLoaded ? "None for this clock."
+                          : "Checking this clock…"}
+                      </p>
+                    )}
+                    {availableGlockenspielen.map((option) => (
+                      <button
+                        key={option.type}
+                        type="button"
+                        className="glockenspiel-option"
+                        aria-pressed={glockenspielType === option.type}
+                        onClick={() => selectGlockenspiel(option.type)}
+                      >
+                        <span>{option.label}</span>
+                        <small>{option.detail}</small>
+                      </button>
+                    ))}
+                    {canRestartGlockenspiel && (
+                      <button type="button" className="glockenspiel-option" onClick={() => {
+                        setGlockenspielRestartKey((key) => key + 1);
+                        setShowGlockenspielPicker(false);
+                        glockenspielPickerButton.current?.focus();
+                      }}>
+                        Restart Glockenspiel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {menuScrollCue && (
+                <button type="button" className="clock-menu-scroll-button" onClick={scrollClockMenu}>
+                  {menuScrollCue === "more" ? "More options" : "Back to top"}
+                  <span aria-hidden="true">{menuScrollCue === "more" ? "↓" : "↑"}</span>
+                </button>
               )}
-              <div className="clock-menu-fullscreen">
-                <h2>Full screen</h2>
-                {isInstalled || installComplete ? (
-                  <p>{isInstalled ? "This clock is running as an app." : "This clock was installed. Open it from its app icon."}</p>
-                ) : showInstallButton ? (
-                  <button type="button" className="glockenspiel-option clock-menu-install" aria-disabled={isInstalling} onClick={install}>
-                    Click here for full screen
-                  </button>
-                ) : (
-                  <p role="status">
-                    {!installEnabled ? "Use a clock’s public link to install it."
-                      : manifestStatus === "checking" ? "Checking whether this clock can be installed…"
-                      : manifestStatus === "unavailable" ? "The clock’s install details couldn’t be loaded."
-                      : "The browser hasn’t offered installation. If the clock is already installed, open it from its app icon."}
-                  </p>
-                )}
-                {!isInstalled && (browserFullscreen || (!showInstallButton && document.fullscreenEnabled)) && (
-                  <button type="button" className="glockenspiel-option" onClick={toggleBrowserFullscreen}>
-                    {browserFullscreen ? "Exit browser full screen" : "View full screen in this tab"}
-                  </button>
-                )}
-                {!installComplete && installStatus && <p role="status">{installStatus}</p>}
-                {fullscreenError && <p role="status">{fullscreenError}</p>}
-              </div>
-              <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
-                Clock Gallery
-              </button>
-              {showGlockenspielPicker && <CopyClockLink />}
-              <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
-              <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
-                {availableGlockenspielen.length === 0 && (
-                  <p className="glockenspiel-status" role="status">
-                    {catalog?.error ? "Couldn’t check this clock."
-                      : !hasClock || catalogLoaded ? "None for this clock."
-                      : "Checking this clock…"}
-                  </p>
-                )}
-                {availableGlockenspielen.map((option) => (
-                  <button
-                    key={option.type}
-                    type="button"
-                    className="glockenspiel-option"
-                    aria-pressed={glockenspielType === option.type}
-                    onClick={() => selectGlockenspiel(option.type)}
-                  >
-                    <span>{option.label}</span>
-                    <small>{option.detail}</small>
-                  </button>
-                ))}
-                {canRestartGlockenspiel && (
-                  <button type="button" className="glockenspiel-option" onClick={() => {
-                    setGlockenspielRestartKey((key) => key + 1);
-                    setShowGlockenspielPicker(false);
-                    glockenspielPickerButton.current?.focus();
-                  }}>
-                    Restart Glockenspiel
-                  </button>
-                )}
-              </div>
             </div>
           </div>
           <ClockSectionButton direction="down" onClick={() => goToSection("strings")} />
@@ -514,7 +581,15 @@ function App() {
       )}
       {(isInstalled || showStrings) && (
         <section ref={stringsRef} className="clock-app-strings" tabIndex={-1} aria-label="Clock Strings">
-          <ClockStrings deo={DailyEventsObj} addHours={addHours} />
+          {locationKey === null ? (
+            <p role="status">{stage === "ready" ? "Clock location unavailable." : "Loading clock location…"}</p>
+          ) : dailyEvents?.locationKey === locationKey ? (
+            dailyEvents.data
+              ? <ClockStrings deo={dailyEvents.data} addHours={addHours} locationName={townSquare?.name} />
+              : <p role="status">Clock strings couldn’t be loaded.</p>
+          ) : (
+            <p role="status">Loading clock strings…</p>
+          )}
           <ClockSectionButton direction="up" onClick={() => goToSection("gallery")} />
         </section>
       )}

@@ -10,7 +10,8 @@ export function clockAppPath(clock: string | null) {
 
 export function clockShareUrl(href: string) {
   const url = new URL(href);
-  if (url.pathname.startsWith("/clock-app/")) url.pathname = "/";
+  const legacyLauncher = url.pathname === clockAppPath(null) && !url.searchParams.has("clock");
+  if (url.pathname.startsWith("/clock-app/") && !legacyLauncher) url.pathname = "/";
   return url.href;
 }
 

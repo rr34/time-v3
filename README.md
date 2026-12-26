@@ -216,13 +216,21 @@ sudo journalctl -u awim.service -n 50 --no-pager
 
 ### Verify the live clock
 
+Open `https://timev3.com/` in a browser. The town squares should
+appear immediately after the directory loads, and selecting one should show
+its public clocks. Confirm the launch roster after migration `0015`, which
+keeps existing clocks public. For an unlisted clock, verify that its direct
+link opens the gallery and that the clock is absent from the directory.
+Use the [clock admin API](api/CLOCK_ADMIN.md) to change visibility.
+
 Set `CLOCK_SLUG` to a known clock `GroupSlug` to verify that clock. With no
-slug the check uses group `1`, the same fallback as the web clock.
+slug the check uses group `1`, the legacy installed clock.
 
 ```bash
 (
   set -euo pipefail
   curl -fsS -o /dev/null -w 'Clock site HTTP %{http_code}\n' https://timev3.com/
+  curl -fsS -o /dev/null -w 'Clock directory HTTP %{http_code}\n' https://timev3.com/api/clock-directory
   curl -fsS -o /dev/null -w 'AWIM HTTP %{http_code}\n' \
     https://awim.timev3tech.com/openapi.json
   gallery_query=$(node -e '
@@ -241,8 +249,9 @@ slug the check uses group `1`, the same fallback as the web clock.
 )
 ```
 
-Open the clock in a browser and check that the clock strings and photo
-overlays render. The gallery query exercises the Node-to-MariaDB path.
+Check a public clock on a phone and a computer. Verify full-screen behavior,
+the high-contrast toggle, and the displayed town square in Clock Strings.
+The gallery query exercises the Node-to-MariaDB path.
 
 ### Maintain the migration ledger
 

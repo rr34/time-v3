@@ -2,6 +2,14 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0015: clock-visibility
+-- Back up awim before this ALTER takes a metadata lock. Replay is safe.
+-- Existing clocks and callers that omit visibility keep their public setting.
+ALTER TABLE photos_groups
+  ADD COLUMN IF NOT EXISTS ClockVisibility ENUM('public','unlisted') NOT NULL DEFAULT 'public'
+    COMMENT 'Directory listing for ownerless clocks. Both values allow direct links.';
+-- end migration 0015
+
 -- migration 0014: azimuth-reference-offset-comment
 -- Back up awim before this comment-only ALTER takes a metadata lock. Replay is safe.
 ALTER TABLE photos_awim

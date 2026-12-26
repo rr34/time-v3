@@ -36,17 +36,18 @@ with it. In Agent, verify that only Nate's browser session can browse and
 publish.
 
 The Time V3 API process needs `CLOCK_MEDIA_BASE_URL` and the clock bucket's
-`R2_*` settings for publishing. MariaDB migration `0007` is required.
+`R2_*` settings for publishing. Apply the database migrations through `0015`.
 
 ## Photo catalog
 
 | Method and path (relative to the base above) | Response |
 | --- | --- |
-| `GET /groups` | Configured clocks, tags, and glockenspiels as `{groupId, slug, name, type}` |
+| `GET /groups` | Configured clocks, tags, and glockenspiels as `{groupId, slug, name, type, visibility}`. Visibility is `public` or `unlisted` for clocks and `null` for other groups. |
 | `GET /locations` | Town squares as `{locationId, name, latitude, longitude}` |
 | `GET /photos` | All photos and their memberships. Optional `groupId` filter |
 | `GET /photos/{photoId}` | The photo summary and its current `groups` |
-| `POST /groups` | Create a clock or tag with `{type, name, slug?}`. A clock slug can be derived from its name. |
+| `POST /groups` | Create a clock or tag with `{type, name, slug?, visibility?}`. Clock slugs can be derived from the name. Clocks default to public. |
+| `PATCH /groups/{groupId}` | Set a clock’s visibility with `{"visibility":"public"}` or `{"visibility":"unlisted"}`. Returns the updated clock. |
 | `POST /groups/{groupId}/photos` | Add `{photoIds}` to an existing clock or tag. Returns `{group, photoIds, addedCount}`. |
 | `POST /locations` | Create a town square with `{name, latitude, longitude}` |
 | `PATCH /photos/{photoId}` | Set `locationId` or change memberships with `addGroupIds` and `removeGroupIds`. Returns the updated photo. |
@@ -69,6 +70,11 @@ The batch add accepts 1–1,000 distinct photo IDs and validates all photos
 and the target together before adding memberships. Photos already in the
 clock or tag count as successful selections and are excluded from
 `addedCount`.
+
+Public clocks appear under their town squares in the directory. Unlisted
+clocks stay out of the directory and tag-only browsing. Anyone with their
+direct `/?clock=your-slug` link can open them, install them, and play their
+Glockenspielen. You can publish photos to either kind of clock.
 
 ## Clock image transfer for existing callers
 

@@ -23,7 +23,7 @@ function getSunTwilightString(artifaes: number[], currentIndex: number, windowSi
   const first = windowArtifaes[0];
   const last = windowArtifaes[windowArtifaes.length - 1];
 
-  if (currentArt < -18) return "Night";
+  if (currentArt < -18) return "Nighttime";
   if (currentArt < -12) return "Astronomical Twilight";
   if (currentArt < -6)  return "Nautical Twilight";
   if (currentArt < -0.833)   return "Civil Twilight";
@@ -31,7 +31,7 @@ function getSunTwilightString(artifaes: number[], currentIndex: number, windowSi
   if (currentArt < 0.5332/2) {
     return last > first ? "Sunrise" : "Sunset";
   }
-  return "Day";
+  return "Daytime";
 }
 
 interface ClockValueProps {
@@ -96,9 +96,10 @@ function ClockValue({ value, degrees }: ClockValueProps) {
 interface ClockStringsProps {
   deo: DailyEventsObj;
   addHours: number;
+  locationName?: string | null;
 }
 
-const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
+const ClockStrings = ({ deo, addHours, locationName }: ClockStringsProps) => {
   const [searchParams] = useSearchParams();
   const debug = searchParams.get("debug") === "1";
   const nowSecond = useIntervalTimestamp(1000) + addHours*1000*60*60; // update every second and allow for addHours parameter
@@ -119,7 +120,7 @@ const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
   const sunArtifaes = sun?.artifaes;
   const twilight = typeof sunArtifaes?.[detailIndex] === "number"
     ? getSunTwilightString(sunArtifaes, detailIndex)
-    : "Loading…";
+    : null;
 
   let sunEvents: ReactNode = null;
   let dayNightLength: ReactNode = null;
@@ -233,7 +234,9 @@ const ClockStrings = ({ deo, addHours }: ClockStringsProps) => {
         <section className="clock-strings-section clock-strings-section--sun" aria-labelledby="clock-strings-sun">
           <h2 id="clock-strings-sun">Sun</h2>
           <div className="clock-strings-readout">
-            <p className="clock-strings-twilight">{twilight}</p>
+            <p className="clock-strings-twilight">
+              {twilight ? `${twilight}${locationName ? ` in ${locationName}` : ""}` : "Loading…"}
+            </p>
             <p className="clock-strings-coordinates">
               <span>Azimuth <ClockValue value={sun?.azimuths?.[detailIndex]} degrees /></span>
               <span>Artifae <ClockValue value={sunArtifaes?.[detailIndex]} degrees /></span>

@@ -480,6 +480,17 @@ async function verifyPhotos(connection, version) {
     }
   }
   if (version >= 4) {
+    if (version >= 15) {
+      const [[field]] = await connection.query(`
+        SELECT COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS defaultValue
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'photos_groups' AND COLUMN_NAME = 'ClockVisibility'
+      `);
+      if (field?.type !== "enum('public','unlisted')" || field.nullable !== "NO"
+          || !["public", "'public'"].includes(field.defaultValue)) {
+        throw new Error("Expected photos_groups.ClockVisibility to allow public and unlisted, with public as the default.");
+      }
+    }
     if (version >= 13) {
       const [fields] = await connection.query(`
         SELECT COLUMN_NAME name, IS_NULLABLE nullable FROM information_schema.COLUMNS

@@ -118,6 +118,7 @@ export interface ClockImage {
   photoId: number;
   basename: string | null;
   awimTag: awimTag;
+  townSquare?: { name: string | null; latitude: number | null; longitude: number | null } | null;
   imageUrl: string | null;
   imageVariants?: ClockImageVariant[];
 }

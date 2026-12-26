@@ -19,14 +19,44 @@ const pool = mysql.createPool({
 
 export const closeDatabase = () => pool.end();
 
-export async function getPublicClockName(slug) {
+export async function getClockBySlug(slug) {
   const [[clock]] = await pool.execute(`
-    SELECT GroupName AS name
-    FROM photos_groups
-    WHERE GroupSlug = ? AND GroupType = 'clock' AND OwnerKey IS NULL
-    ORDER BY group_id LIMIT 1
+    SELECT g.GroupName AS name FROM photos_groups g
+    WHERE g.OwnerKey IS NULL AND g.GroupType = 'clock' AND g.GroupSlug = ?
+    ORDER BY g.group_id LIMIT 1
   `, [slug]);
-  return clock?.name?.trim() || null;
+  return clock;
+}
+
+export async function listPublicClockLocations() {
+  const [rows] = await pool.execute(`
+    SELECT l.loc_id AS locationId, l.LocationName AS locationName,
+           clocks.group_id AS groupId, clocks.GroupSlug AS slug, clocks.GroupName AS clockName
+    FROM locations l
+    LEFT JOIN (
+      SELECT DISTINCT p.LocationID, g.group_id, g.GroupSlug, g.GroupName
+      FROM photos_awim p
+      JOIN photos_groups_join pg ON pg.PhotoID = p.photo_id
+      JOIN photos_groups g ON g.group_id = pg.GroupID
+      WHERE p.LocationID IS NOT NULL AND g.OwnerKey IS NULL AND g.GroupType = 'clock'
+        AND g.ClockVisibility = 'public'
+    ) AS clocks ON clocks.LocationID = l.loc_id
+    WHERE l.LocationType = 'town_square' AND NULLIF(TRIM(l.LocationName), '') IS NOT NULL
+    ORDER BY l.LocationName, l.loc_id, clocks.GroupName, clocks.group_id
+  `);
+  const locations = new Map();
+  for (const { locationId, locationName, groupId, slug, clockName } of rows) {
+    if (!locations.has(locationId)) locations.set(locationId, { locationId, name: locationName.trim(), clocks: [] });
+    if (groupId !== null) {
+      const clockSlug = slug?.trim() || null;
+      locations.get(locationId).clocks.push({
+        groupId,
+        slug: clockSlug,
+        name: clockName?.trim() || clockSlug || `Clock ${groupId}`,
+      });
+    }
+  }
+  return Array.from(locations.values());
 }
 
 export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock", clockSlug, clockId, tagsInclude = [], tagsExclude = [] }) {
@@ -36,7 +66,7 @@ export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock"
 
   const groupFilter = hasGroup
     ? `AND ${slug ? "g.GroupSlug" : "g.group_id"} = ? AND g.GroupType = ?`
-    : "AND g.GroupType = 'clock'";
+    : "AND g.GroupType = 'clock' AND g.ClockVisibility = 'public'";
   const groupParams = hasGroup ? [slug || groupId, groupType] : [];
   const hasClockScope = Boolean(clockSlug) || Number.isFinite(clockId);
   const clockFilter = hasClockScope ? `AND EXISTS (
@@ -56,8 +86,11 @@ export async function getPhotosByGroup({ groupId, groupSlug, groupType = "clock"
   ].join("\n");
 
   const query = `
-    SELECT p.photo_id, p.Basename, p.awimTag, p.ClockImageObjectKey
+    SELECT p.photo_id, p.Basename, p.awimTag, p.ClockImageObjectKey,
+           l.LocationName AS locationName, l.CenterLatitude AS locationLatitude,
+           l.CenterLongitude AS locationLongitude
     FROM photos_awim p
+    LEFT JOIN locations l ON l.loc_id = p.LocationID AND l.LocationType = 'town_square'
     WHERE EXISTS (
       SELECT 1 FROM photos_groups_join pg
       JOIN photos_groups g ON g.group_id = pg.GroupID
@@ -114,7 +147,8 @@ export async function setClockImageKey(photo, key) {
 // Clock administration
 const clockMediaGroups = "OwnerKey IS NULL AND GroupType IN ('clock', 'glockenspiel')";
 const catalogGroups = "OwnerKey IS NULL AND GroupType IN ('clock', 'tag', 'glockenspiel')";
-const groupFields = "group_id AS groupId, GroupSlug AS slug, GroupName AS name, GroupType AS type";
+const groupFields = `group_id AS groupId, GroupSlug AS slug, GroupName AS name, GroupType AS type,
+                     CASE WHEN GroupType = 'clock' THEN ClockVisibility END AS visibility`;
 const locationFields = "loc_id AS locationId, LocationName AS name, CenterLatitude AS latitude, CenterLongitude AS longitude";
 const townSquare = "LocationType = 'town_square' AND CenterLatitude IS NOT NULL AND CenterLongitude IS NOT NULL";
 
@@ -214,7 +248,7 @@ async function createCatalogEntry(collection, operation) {
   }
 }
 
-export function createAdminGroup({ type, name, slug }) {
+export function createAdminGroup({ type, name, slug, visibility = "public" }) {
   return createCatalogEntry("groups", async (connection) => {
     const [[existing]] = await connection.execute(`
       SELECT ${groupFields} FROM photos_groups WHERE OwnerKey IS NULL AND GroupType = ?
@@ -226,9 +260,22 @@ export function createAdminGroup({ type, name, slug }) {
       throw catalogError("A clock already uses that slug.", 409);
     }
     const [insert] = await connection.execute(
-      "INSERT INTO photos_groups (GroupType, GroupName, GroupSlug) VALUES (?, ?, ?)", [type, name, slug],
+      "INSERT INTO photos_groups (GroupType, GroupName, GroupSlug, ClockVisibility) VALUES (?, ?, ?, ?)",
+      [type, name, slug, visibility],
     );
-    return { groupId: insert.insertId, type, name, slug };
+    return { groupId: insert.insertId, type, name, slug, visibility: type === "clock" ? visibility : null };
+  });
+}
+
+export function setAdminClockVisibility(groupId, visibility) {
+  return catalogTransaction(async (connection) => {
+    const [[clock]] = await connection.execute(`
+      SELECT ${groupFields} FROM photos_groups
+      WHERE group_id = ? AND OwnerKey IS NULL AND GroupType = 'clock' FOR UPDATE
+    `, [groupId]);
+    if (!clock) throw catalogError("Clock not found.", 404);
+    await connection.execute("UPDATE photos_groups SET ClockVisibility = ? WHERE group_id = ?", [visibility, groupId]);
+    return { ...clock, visibility };
   });
 }
 

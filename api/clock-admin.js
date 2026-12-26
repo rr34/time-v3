@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import express from "express";
 import {
   addAdminPhotosToGroup, createAdminGroup, createAdminLocation, getAdminPhoto, getClockPublishTarget, linkClockPublication,
-  listAdminGroups, listAdminLocations, listAdminPhotos, updateAdminPhoto,
+  listAdminGroups, listAdminLocations, listAdminPhotos, setAdminClockVisibility, updateAdminPhoto,
 } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
 import {
@@ -12,6 +12,7 @@ import {
 const tokenPattern = /^[A-Za-z0-9]{48,128}$/u;
 const loopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const maximumId = 2_147_483_647;
+const clockVisibilities = new Set(["public", "unlisted"]);
 
 function integer(value, minimum, maximum) {
   if (typeof value !== "string" || !/^(0|[1-9][0-9]*)$/u.test(value)) return null;
@@ -94,9 +95,12 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
 
   const parseJson = express.json({ limit: "16kb" });
   router.post("/groups", parseJson, route(async (req, res) => {
-    const { type, name: inputName, slug: inputSlug } = req.body ?? {};
+    const { type, name: inputName, slug: inputSlug, visibility } = req.body ?? {};
     const name = trimmedName(inputName, type === "tag" ? 255 : 256);
     if (!name || !["clock", "tag"].includes(type)) return res.status(400).json({ error: "Enter a name for a clock or tag." });
+    if (visibility !== undefined && (type !== "clock" || !clockVisibilities.has(visibility))) {
+      return res.status(400).json({ error: "Clock visibility must be public or unlisted." });
+    }
     if (type === "clock" && inputSlug !== undefined && typeof inputSlug !== "string") {
       return res.status(400).json({ error: "Enter a clock slug using letters, digits, and hyphens." });
     }
@@ -105,7 +109,16 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
     if (slug !== null && (slug.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug))) {
       return res.status(400).json({ error: "Use a clock slug of up to 100 lowercase letters, digits, and hyphens." });
     }
-    res.json(await createAdminGroup({ type, name, slug }));
+    res.json(await createAdminGroup({ type, name, slug, visibility }));
+  }));
+
+  router.patch("/groups/:groupId", parseJson, route(async (req, res) => {
+    const groupId = integer(req.params.groupId, 1, maximumId);
+    const { visibility } = req.body ?? {};
+    if (groupId === null || !clockVisibilities.has(visibility)) {
+      return res.status(400).json({ error: "Provide a clock group ID and set visibility to public or unlisted." });
+    }
+    res.json(await setAdminClockVisibility(groupId, visibility));
   }));
 
   router.post("/groups/:groupId/photos", parseJson, route(async (req, res) => {
@@ -180,7 +193,7 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
         }
       }
       const { group, photo } = await getClockPublishTarget(groupId, photoId);
-      if (!group) return res.status(404).json({ error: "Public clock or glockenspiel group not found." });
+      if (!group) return res.status(404).json({ error: "Clock or glockenspiel group not found." });
       if (!photo) return res.status(404).json({ error: "AWIM photo not found." });
       if (!photo.awimTag) return res.status(409).json({ error: "Finalize the AWIM tag before publishing." });
       await new Promise((resolve, reject) => parsePng(req, res, error => error ? reject(error) : resolve()));

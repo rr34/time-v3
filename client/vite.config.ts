@@ -13,7 +13,7 @@ export default defineConfig(({ mode, isPreview }) => ({
         rewrite: (path) => path.replace(/^\/api/u, ''),
       },
       ...(mode === 'live' && !isPreview ? {
-        '^/api/(?:getimageslist/query|awim/(?:getevents|celestialinphotos|glockenspiel))(?:\\?|$)': {
+        '^/api/(?:clock-directory|getimageslist/query|awim/(?:getevents|celestialinphotos|glockenspiel))(?:\\?|$)': {
           target: liveClockOrigin,
           changeOrigin: true,
           headers: { origin: liveClockOrigin },

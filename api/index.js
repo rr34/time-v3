@@ -3,7 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
-import { getPhotosByGroup, getPublicClockName } from "./database.js";
+import { getClockBySlug, getPhotosByGroup, listPublicClockLocations } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
 import { createClockAdminRouter } from "./clock-admin.js";
 
@@ -69,8 +69,19 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 
+app.get('/clock-directory', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    res.json({ locations: await listPublicClockLocations() });
+  } catch (error) {
+    console.error('Public clock directory lookup failed:', error);
+    res.status(503).json({ error: 'Public clock directory temporarily unavailable' });
+  }
+});
+
 // Each public clock has its own launcher and navigation scope.
 app.get('/clock-app.webmanifest', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const clock = req.query.clock ?? '';
   if (typeof clock !== 'string' || [...clock].length > 100 || /[\u0000-\u001f\u007f]/u.test(clock)) {
     return res.status(400).json({ error: 'Invalid clock slug' });
@@ -80,7 +91,9 @@ app.get('/clock-app.webmanifest', async (req, res) => {
   let name = 'Time V3';
   if (clock) {
     try {
-      name = (await getPublicClockName(clock)) ?? name;
+      const linkedClock = await getClockBySlug(clock);
+      if (!linkedClock) return res.status(404).json({ error: 'Clock not found' });
+      name = linkedClock.name?.trim() || name;
     } catch (error) {
       console.error('Clock name lookup failed:', error);
       return res.status(503).json({ error: 'Clock name temporarily unavailable' });
@@ -168,7 +181,7 @@ app.post('/getimageslist/query', async (req, res) => {
     const keyByPhotoId = req.body?.key_by === "photo_id";
     const formatted = Object.create(null);
     for (const photo of photos) {
-      const { photo_id: photoId, Basename, awimTag } = photo;
+      const { photo_id: photoId, Basename, awimTag, locationName, locationLatitude, locationLongitude } = photo;
       if (awimTag == null) {
         console.warn(`Skipping ${Basename}: awimTag is null/undefined`);
         continue;
@@ -190,6 +203,9 @@ app.post('/getimageslist/query', async (req, res) => {
         photoId,
         basename: Basename,
         awimTag: parsedAwimTag,
+        townSquare: locationName || locationLatitude != null || locationLongitude != null
+          ? { name: locationName?.trim() || null, latitude: locationLatitude, longitude: locationLongitude }
+          : null,
         ...describeClockImage(photo, mediaBaseUrl),
       };
     }

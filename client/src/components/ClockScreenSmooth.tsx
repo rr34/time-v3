@@ -125,7 +125,7 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, a
                   <g>
                     <g transform="translate(0, -120)">
                       {bodyData["ReadableName"] && (
-                        <text fill="rgba(255, 255, 255, 0.3)" fontSize="140" textAnchor="middle" dominantBaseline="middle">
+                        <text className="clock-celestial-label" fill="rgba(255, 255, 255, 0.3)" fontSize="140" textAnchor="middle" dominantBaseline="middle">
                           {bodyData["ReadableName"]?.trim()}
                         </text>
                       )}
@@ -151,14 +151,14 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, a
                 <g>
                   <g transform="translate(0, -90)">
                     {bodyData["ReadableName"] && (
-                      <text fill="rgba(255, 255, 255, 0.3)" fontSize="140" textAnchor="middle" dominantBaseline="middle">
+                      <text className="clock-celestial-label" fill="rgba(255, 255, 255, 0.3)" fontSize="140" textAnchor="middle" dominantBaseline="middle">
                         {(bodyData["MagRankAll"] !== undefined && Number(bodyData["MagRankAll"]) <= 20)
                           ? `${bodyData["MagRankAll"]}. ${bodyData["ReadableName"]?.trim()}`
                           : bodyData["ReadableName"]?.trim()}
                       </text>
                     )}
                     {bodyData["MagRankConstellation"] === 1 && bodyData["ConstellationFullName"] && (
-                      <text fill="rgba(173, 216, 230, 0.3)" fontSize="140" textAnchor="middle" dominantBaseline="middle" transform="translate(0, 180)">
+                      <text className="clock-celestial-label" fill="rgba(173, 216, 230, 0.3)" fontSize="140" textAnchor="middle" dominantBaseline="middle" transform="translate(0, 180)">
                         {"\u03b1"} {bodyData["ConstellationFullName"]}
                       </text>
                     )}
