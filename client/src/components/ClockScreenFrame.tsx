@@ -12,10 +12,11 @@ interface ClockScreenFrameProps {
   photoName?: string | null;
   MomentsArray: string[];
   frameIndex: number;
+  largeDate?: boolean;
   children?: ReactNode;
 }
 
-function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, photoName, MomentsArray, frameIndex, children }: ClockScreenFrameProps) {
+function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, photoName, MomentsArray, frameIndex, largeDate, children }: ClockScreenFrameProps) {
   const frameTimestampMs = MomentsArray[frameIndex] ? Date.parse(MomentsArray[frameIndex]) : Number.NaN;
   const frameDateLabel = Number.isFinite(frameTimestampMs) ? formatIndustrialDate(frameTimestampMs, false) : "Unknown date";
   const { artworkRef, displayUrl } = useClockImage(imageSrc, imageVariants, refWidth, refHeight);
@@ -54,7 +55,7 @@ function ClockScreenFrame({ refWidth, refHeight, imageSrc, imageVariants, photoN
         {children}
         {displayUrl && <img src={displayUrl} className="clock-image" alt="Clock" />}
       </div>
-      <div className="clock-frame-date">{frameDateLabel}</div>
+      <div className={`clock-frame-date${largeDate ? " clock-frame-date--large" : ""}`}>{frameDateLabel}</div>
     </div>
   );
 }

@@ -80,6 +80,12 @@ body:has(.clock-app-installed) {
   text-shadow: 0 1px 3px black, 0 0 4px black;
 }
 
+.clock-frame-date--large {
+  padding-inline: 0.5rem;
+  font-size: clamp(24px, 5vw, 36px);
+  line-height: 1.15;
+}
+
 .clock-image,
 .celestial-overlay {
   position: absolute;

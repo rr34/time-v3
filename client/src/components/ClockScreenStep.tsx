@@ -51,7 +51,7 @@ function ClockScreenStep({ MomentsArray, imageSrc, imageVariants, photoName, awi
   const brightSideDirectionsArr: number[] = bodiesInImage?.moon?.brightsidedirections || [];
 
   return (
-    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} imageVariants={imageVariants} photoName={photoName} MomentsArray={MomentsArray} frameIndex={frameIndex}>
+    <ClockScreenFrame refWidth={refWidth} refHeight={refHeight} imageSrc={imageSrc} imageVariants={imageVariants} photoName={photoName} MomentsArray={MomentsArray} frameIndex={frameIndex} largeDate>
       {astroData && bodiesInImage && (
         <svg key={imageSrc} className="celestial-overlay" viewBox={`0 0 ${refWidth} ${refHeight}`} preserveAspectRatio="xMidYMid meet">
           <rect x="0" y="0" width={refWidth} height={refHeight} fill={skyColor} />
