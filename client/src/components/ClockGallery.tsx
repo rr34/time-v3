@@ -36,7 +36,7 @@ function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroDa
   const imageSrc = photo?.imageUrl ? new URL(photo.imageUrl, apiBase).href : "";
 
   if (!showIntro && stage !== "ready") {
-    return <p role="status">{stage === "photos" ? "Loading clock photographs…" : "Fitting the sky to the photograph…"}</p>;
+    return <p role="status">{stage === "photos" ? "Loading clock photographs…" : "Fitting the sky to the photographs…"}</p>;
   }
 
   return (

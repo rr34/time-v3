@@ -225,7 +225,7 @@ function ClockIntro({ stage, photo, imageSrc, moments, astroData, bodies, MagRan
   };
 
   let status = "Loading clock photographs…";
-  if (stage === "sky") status = "Fitting the sky to the photograph…";
+  if (stage === "sky") status = "Fitting the sky to the photographs…";
   if (sceneKey) status = "Mapping azimuth and artifae to image pixels";
   if (assembled) status = "Revealing the foreground…";
 

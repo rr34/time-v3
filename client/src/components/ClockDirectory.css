@@ -13,18 +13,14 @@
   margin-inline: auto;
 }
 
-.public-clock-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 2rem;
-  font-weight: 600;
-}
-
 .public-clock-directory h1 {
   margin: 0 0 1.5rem;
   font-size: clamp(2rem, 7vw, 3.25rem);
   overflow-wrap: anywhere;
+}
+
+.public-clock-directory .public-clock-directory-title {
+  font-size: clamp(1.125rem, 5.8vw, 2.6rem);
 }
 
 .public-clock-directory p {
@@ -82,6 +78,8 @@
 }
 
 .public-clock-fullscreen-tip {
+  display: grid;
+  gap: 0.35rem;
   margin-block-start: 1.25rem;
-  font-size: 0.9rem;
+  font-size: 1.125rem;
 }

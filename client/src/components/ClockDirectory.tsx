@@ -42,12 +42,10 @@ export default function ClockDirectory() {
   return (
     <main className="public-clock-directory">
       <div className="public-clock-directory-content">
-        <header className="public-clock-brand">
-          <img src="/clock-favicon-32.png" alt="" width="28" height="28" />
-          <span>Time V3</span>
-        </header>
         {locationParam !== null && <Link className="public-clock-back" to="/">← All town squares</Link>}
-        <h1 ref={headingRef} tabIndex={-1}>{selected?.name ?? "Public clocks"}</h1>
+        <h1 ref={headingRef} className={selected ? undefined : "public-clock-directory-title"} tabIndex={-1}>
+          {selected?.name ?? "Time v3 Clocks by Location"}
+        </h1>
         {failed ? (
           <div role="status">
             <p>The public clock directory couldn’t load.</p>
@@ -88,8 +86,8 @@ export default function ClockDirectory() {
         )}
         {locations && (selected ? selected.clocks.length > 0 : locations.length > 0) && (
           <p className="public-clock-fullscreen-tip">
-            For the best view on a phone, open a clock and choose <strong>Add full-screen clock</strong> when offered.
-            On a computer, press <kbd>F11</kbd> for full screen (<kbd>⌃⌘F</kbd> on a Mac).
+            <span>Mobile: open a clock and choose <strong>Add full-screen clock</strong> when offered.</span>
+            <span>Desktop: <kbd>F11</kbd> for full screen (<kbd>⌃⌘F</kbd> on a Mac).</span>
           </p>
         )}
       </div>

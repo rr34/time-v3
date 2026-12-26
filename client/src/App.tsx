@@ -512,7 +512,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                       </button>
                     ) : (
                       <p role="status">
-                        {!installEnabled ? "Use a clock’s public link to install it."
+                        {!installEnabled ? "Use a clock’s direct link to install it."
                           : manifestStatus === "checking" ? "Checking whether this clock can be installed…"
                           : manifestStatus === "unavailable" ? "The clock’s install details couldn’t be loaded."
                           : "The browser hasn’t offered installation. If the clock is already installed, open it from its app icon."}
@@ -526,15 +526,13 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                     {!installComplete && installStatus && <p role="status">{installStatus}</p>}
                     {fullscreenError && <p role="status">{fullscreenError}</p>}
                   </div>
-                  <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
-                    Clock Gallery
-                  </button>
-                  {showGlockenspielPicker && <CopyClockLink />}
                   <button type="button" className="glockenspiel-option clock-label-contrast" aria-pressed={highContrast}
                     onClick={() => setHighContrast((enabled) => !enabled)}>
                     High-contrast labels <small aria-hidden="true">{highContrast ? "On" : "Off"}</small>
                   </button>
-                  {!isInstalled && <Link className="glockenspiel-option clock-directory-link" to="/">Browse public clocks</Link>}
+                  <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
+                    Clock Gallery
+                  </button>
                   <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
                   <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
                     {availableGlockenspielen.length === 0 && (
@@ -566,6 +564,8 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                       </button>
                     )}
                   </div>
+                  {showGlockenspielPicker && <CopyClockLink />}
+                  {!isInstalled && <Link className="glockenspiel-option clock-directory-link" to="/">Browse time v3 clocks</Link>}
                 </div>
               </div>
               {menuScrollCue && (
