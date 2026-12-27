@@ -2,6 +2,24 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0016: clock-scene-exports
+-- Creates a separate table. Existing clock readers and writers can stay online.
+-- Replay is safe. Back up this table before recovering saved exports.
+CREATE TABLE IF NOT EXISTS clock_scene_exports (
+  scene_id INT NOT NULL AUTO_INCREMENT,
+  request_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  group_id INT NOT NULL,
+  photo_id INT NOT NULL,
+  clock_slug VARCHAR(100) NULL,
+  center_at_utc DATETIME(3) NOT NULL,
+  created_at_utc DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  schema_version SMALLINT UNSIGNED NOT NULL,
+  scene_json JSON NOT NULL,
+  PRIMARY KEY (scene_id),
+  UNIQUE KEY clock_scene_exports_request (request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- end migration 0016
+
 -- migration 0015: clock-visibility
 -- Back up awim before this ALTER takes a metadata lock. Replay is safe.
 -- Existing clocks and callers that omit visibility keep their public setting.

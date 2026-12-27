@@ -19,6 +19,50 @@ const pool = mysql.createPool({
 
 export const closeDatabase = () => pool.end();
 
+// Clock scene exports retain their source IDs and assets after catalog edits.
+export async function getClockSceneSource({ clock, groupId, photoId }) {
+  const [[row]] = await pool.execute(`
+    SELECT g.group_id AS groupId, g.GroupSlug AS clock,
+           p.photo_id, p.ClockImageObjectKey
+    FROM photos_groups g
+    JOIN photos_groups_join pg ON pg.GroupID = g.group_id
+    JOIN photos_awim p ON p.photo_id = pg.PhotoID
+    WHERE g.OwnerKey IS NULL AND g.GroupType = 'clock'
+      AND ${clock ? "g.GroupSlug" : "g.group_id"} = ? AND p.photo_id = ?
+    LIMIT 1
+  `, [clock || groupId, photoId]);
+  return row;
+}
+
+const clockSceneFields = `scene_id AS sceneId, clock_slug AS clock, photo_id AS photoId,
+    center_at_utc AS centerAtUtc, created_at_utc AS createdAtUtc, schema_version AS schemaVersion`;
+
+export async function saveClockScene({ requestId, groupId, photoId, clock, centerAtUtc, schemaVersion, scene }) {
+  const [result] = await pool.execute(`
+    INSERT INTO clock_scene_exports
+      (request_id, group_id, photo_id, clock_slug, center_at_utc, schema_version, scene_json, created_at_utc)
+    VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
+    ON DUPLICATE KEY UPDATE scene_id = LAST_INSERT_ID(scene_id)
+  `, [requestId, groupId, photoId, clock, new Date(centerAtUtc), schemaVersion, JSON.stringify(scene)]);
+  return result.insertId;
+}
+
+export async function listClockScenes({ afterId, limit }) {
+  const [rows] = await pool.query(`
+    SELECT ${clockSceneFields}, JSON_UNQUOTE(JSON_EXTRACT(scene_json, '$.clockStrings.location')) AS location
+    FROM clock_scene_exports WHERE scene_id > ? ORDER BY scene_id LIMIT ?
+  `, [afterId, limit]);
+  return rows;
+}
+
+export async function getClockScene(sceneId) {
+  const [[row]] = await pool.execute(`
+    SELECT ${clockSceneFields}, scene_json AS scene
+    FROM clock_scene_exports WHERE scene_id = ?
+  `, [sceneId]);
+  return row && { ...row, scene: typeof row.scene === "string" ? JSON.parse(row.scene) : row.scene };
+}
+
 export async function getClockBySlug(slug) {
   const [[clock]] = await pool.execute(`
     SELECT g.GroupName AS name FROM photos_groups g

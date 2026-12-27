@@ -103,3 +103,51 @@ PNG or aspect ratio, and 502 for a failed R2 operation. A 503 with
 use `{error: string}`.
 
 The Clock API’s command-line image tool can replace an existing stored PNG.
+
+## Clock scene exports
+
+Apply AWIM migration `0016` before enabling exports. Set a dedicated
+`CLOCK_SCENE_EXPORT_TOKEN` in the Time V3 API environment. Open a clock with
+`?clock=dublin&sceneExport=1`, wait for the standard Clock Gallery view to load,
+and choose **Clock options → Send scene to Agent**. The clock asks for the scene
+export key on the first successful save in that page. The key stays in memory
+for that page. The URL flag only controls menu visibility.
+
+The browser sends a bearer-authenticated POST to `/v1/clock-scenes`.
+The successful response contains `{sceneId}`. Agent reads the library with
+its existing server-side clock admin credential.
+
+| Method and path (relative to the clock-admin base) | Response |
+| --- | --- |
+| `GET /scenes` | Paginated `{items, nextAfterId}` with each scene’s ID, clock slug, photo ID, location, center time, save time, and schema version. Supports `afterId` and `limit`. |
+| `GET /scenes/{sceneId}` | The scene metadata and its saved export in `scene`. |
+
+### Version 1 input props
+
+| Field | Meaning |
+| --- | --- |
+| `sceneId` | Time V3’s export ID. Agent assigns its editing sequence separately. |
+| `centerAtUtc` | Center moment in UTC. Use as publishing metadata and as the starting instant for the Sun readout. |
+| `scene.composition` | Width 1080, height 1350, 30 fps, and a 9-frame dissolve. |
+| `scene.photo` | Content-addressed `imageUrl`, native overlay coordinate `width` and `height`, and `imageOpacity` for foreground compositing. |
+| `scene.sky` | Inline SVG in `svg`, its original animation cycle length in `durationSeconds`, and 21 UTC samples in `moments`. The samples run from 30 minutes before the center to 30 minutes after it. |
+| `scene.clockStrings` | `location`, date `locale`, `timeZone`, and `dateFormat`, ordered `sunEvents` with `kind` and `atUtc`, and the clock’s `css` with its numeric font embedded. |
+
+Use one fixed crop in source-image coordinates. Put the SVG behind the photo at
+the same scale and apply the crop to both together. Mount the SVG inline and
+pause its SMIL animations. For a normalized sweep progress from 0 to 1, seek
+with `svg.setCurrentTime(progress * durationSeconds)`. For the final frame,
+seek just before the cycle boundary to keep the last sky state visible.
+Drive the seek from the sky clip’s local frame so the worker can render frames
+independently and repeatably.
+
+For the context card, add `Math.floor(cardFrame / fps)` seconds to the center
+instant. At that instant take the latest Sun event at or before it and the
+first event after it. Format the two differences as `H:MM:SS`, with the first
+counting up and the second counting down. The line is
+`{elapsed} since {previous kind}, {remaining} until {next kind}`. Use the
+clock CSS classes `clock-strings`, `clock-strings-section--sun`, and
+`clock-strings-value` for the relevant styles. Put the date and location on
+their own lines. Fit the three-line block to width with side padding, keeping
+the font scale stable as the seconds tick. Scene order, card duration, sweep
+duration, crop, and worker job submission belong to the Agent edit.

@@ -5,12 +5,13 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import './App.css';
 import ClockStrings from "./components/ClockStrings";
 import ClockGallery from './components/ClockGallery';
+import ClockSceneExport from "./components/ClockSceneExport";
 import ClockDirectory from "./components/ClockDirectory";
 import { ClockSectionButton, CopyClockLink, GalleryControls } from "./components/ClockControls";
 import { useClockGalleryData } from "./utils/useClockGalleryData";
 import { DailyEventsObj, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
-import { clockAppPath, useClockInstall } from "./clockApp";
+import { clockAppPath, sceneExportParam, useClockInstall } from "./clockApp";
 
 type GlockenspielType = "moonrise_month" | "sunset_year";
 const glockenspielOptions: ReadonlyArray<{
@@ -91,6 +92,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   const RepeatLimitParam = searchParams.get("frameduration");
   const frameDurationParam = searchParams.get("frameduration");
   const addHoursParam = searchParams.get("addhours");
+  const showSceneExport = searchParams.get(sceneExportParam) === "1";
   
   const installPath = clockAppPath(groupSlug);
   const isInstallPage = pathname === installPath;
@@ -271,7 +273,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
     return () => controller.abort();
   }, [glockenspielType, gsImagesSet, nowDaily]);
 
-  const { stage, error, photoIds, imagesSet, astroData, bodiesInImages } = useClockGalleryData(
+  const { stage, error, photoIds, imagesSet, astroData, bodiesInImages, loadedMoments } = useClockGalleryData(
     momentsarray_animation,
     groupQuery,
     MagRankAllMax,
@@ -312,6 +314,14 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
     && typeof longitude === "number" && Math.abs(longitude) <= 180;
   const locationKey = validLocation ? JSON.stringify([latitude, longitude, elevation]) : null;
   const [dailyEvents, setDailyEvents] = useState<{ locationKey: string; data: DailyEventsObj | null } | null>(null);
+  const sceneSource = showSceneExport && hasClock && !glockenspielType && stage === "ready" && !error
+    && loadedMoments === momentsarray_animation && (isInstalled || galleryIntroSeen)
+    && activePhoto?.imageUrl && townSquare?.name && dailyEvents?.locationKey === locationKey && dailyEvents.data
+    ? {
+      clock: groupSlug, groupId, photoId: activePhoto.photoId, imageUrl: activePhoto.imageUrl,
+      moments: momentsarray_animation, location: townSquare.name, sunTimes: dailyEvents.data.sundaily,
+    }
+    : null;
 
   useEffect(() => {
     if (locationKey === null) return;
@@ -530,6 +540,9 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                     onClick={() => setHighContrast((enabled) => !enabled)}>
                     High-contrast labels <small aria-hidden="true">{highContrast ? "On" : "Off"}</small>
                   </button>
+                  {showSceneExport && hasClock && !glockenspielType && (
+                    <ClockSceneExport ready={Boolean(sceneSource)} getSource={() => sceneSource} gallery={() => galleryRef.current} />
+                  )}
                   <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
                     Clock Gallery
                   </button>

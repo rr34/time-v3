@@ -480,6 +480,22 @@ async function verifyPhotos(connection, version) {
     }
   }
   if (version >= 4) {
+    if (version >= 16) {
+      const [fields] = await connection.query(`
+        SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, COLUMN_KEY AS columnKey, EXTRA AS extra
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'clock_scene_exports'
+      `);
+      const scene = new Map(fields.map((field) => [field.name, field]));
+      const id = scene.get("scene_id");
+      if (id?.columnKey !== "PRI" || id.extra !== "auto_increment"
+          || scene.get("request_id")?.columnKey !== "UNI"
+          || scene.get("center_at_utc")?.type !== "datetime(3)"
+          || scene.get("created_at_utc")?.type !== "datetime(3)"
+          || !["longtext", "json"].includes(scene.get("scene_json")?.type)) {
+        throw new Error("Expected clock_scene_exports with a scene ID, unique request ID, UTC timestamps, and scene JSON.");
+      }
+    }
     if (version >= 15) {
       const [[field]] = await connection.query(`
         SELECT COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS defaultValue

@@ -588,3 +588,38 @@ body:has(.clock-app-installed) {
   color: #eee9e0;
   font: inherit;
 }
+
+.clock-scene-export-dialog {
+  max-width: min(26rem, calc(100% - 2rem));
+  color: #f3eee5;
+  background: #211f1c;
+  border: 1px solid #63584a;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+}
+
+.clock-scene-export-dialog::backdrop {
+  background: #0009;
+}
+
+.clock-scene-export-dialog h2 {
+  margin: 0 0 1rem;
+  font-size: 1.2rem;
+}
+
+.clock-scene-export-dialog label {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.clock-scene-export-dialog input {
+  font: inherit;
+  padding: 0.45rem;
+}
+
+.clock-scene-export-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}

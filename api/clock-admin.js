@@ -5,6 +5,7 @@ import {
   listAdminGroups, listAdminLocations, listAdminPhotos, setAdminClockVisibility, updateAdminPhoto,
 } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
+import { createClockSceneLibraryRouter } from "./clock-scenes.js";
 import {
   ClockImageInputError, clockPngMaxBytes, clockR2FromEnvironment, prepareClockPng, uploadClockPng,
 } from "./clock-image-publishing.js";
@@ -78,6 +79,8 @@ export function createClockAdminRouter({ token, mediaBaseUrl }) {
   });
 
   const route = (handler) => (req, res, next) => handler(req, res).catch(next);
+
+  router.use("/scenes", createClockSceneLibraryRouter());
 
   router.get("/groups", route(async (req, res) => {
     const paging = pagination(req.query);

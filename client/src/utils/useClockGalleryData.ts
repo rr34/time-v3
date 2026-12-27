@@ -25,6 +25,7 @@ export function useClockGalleryData(
   const [photoIds, setPhotoIds] = useState<string[]>([]);
   const [astroData, setAstroData] = useState<BodiesDict>({});
   const [bodiesInImages, setBodiesInImages] = useState<Record<string, BodiesDict>>({});
+  const [loadedMoments, setLoadedMoments] = useState<string[] | null>(null);
   const [stage, setStage] = useState<ClockGalleryStage>("photos");
   const [error, setError] = useState(false);
 
@@ -45,6 +46,7 @@ export function useClockGalleryData(
           setPhotoIds([]);
           setAstroData({});
           setBodiesInImages({});
+          setLoadedMoments(null);
           return;
         }
 
@@ -94,6 +96,7 @@ export function useClockGalleryData(
         }
         setAstroData(data["astro dict"]);
         setBodiesInImages(data["bodies in images dicts"]);
+        setLoadedMoments(moments);
       } catch (err) {
         if (signal.aborted) return;
         console.error("Error fetching clock image data:", err);
@@ -107,5 +110,5 @@ export function useClockGalleryData(
     return () => controller.abort();
   }, [moments, enabled, imagesSetOverride, groupId, groupSlug, tagFilters, hasTags, MagRankAllMax, LatDecFilter]);
 
-  return { stage, error, photoIds, imagesSet, astroData, bodiesInImages };
+  return { stage, error, photoIds, imagesSet, astroData, bodiesInImages, loadedMoments };
 }

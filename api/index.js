@@ -6,6 +6,7 @@ import { fileURLToPath } from "url";
 import { getClockBySlug, getPhotosByGroup, listPublicClockLocations } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
 import { createClockAdminRouter } from "./clock-admin.js";
+import { createClockSceneExportRouter } from "./clock-scenes.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,9 +35,6 @@ if (mediaBaseUrl && new URL(mediaBaseUrl).origin !== mediaBaseUrl) {
 app.use("/v1/clock-admin", createClockAdminRouter({
   token: process.env.CLOCK_API_ADMIN_TOKEN, mediaBaseUrl,
 }));
-
-// Middleware to parse JSON bodies
-app.use(express.json({ limit: "100mb" }));
 
 // Enable CORS for frontend origin
 console.log("Allowed origins: ", allowedOrigins);
@@ -68,6 +66,10 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
+app.use("/v1/clock-scenes", createClockSceneExportRouter({
+  token: process.env.CLOCK_SCENE_EXPORT_TOKEN, mediaBaseUrl,
+}));
+app.use(express.json({ limit: "100mb" }));
 
 app.get('/clock-directory', async (req, res) => {
   res.set('Cache-Control', 'no-store');
