@@ -1,13 +1,21 @@
 import { memo } from "react";
-import type { BodyData } from "../types/interfaces";
+import type { BodiesDict, BodyData } from "../types/interfaces";
 import { industrialTimeZone } from "../utils/functions";
 
 interface ClockHourMarksProps {
   moments: string[];
-  body: BodyData;
+  bodies: BodiesDict;
   width: number;
   height: number;
 }
+
+const hourMarkBodyKeys = [
+  "sun", "moon", "venus", "mars", "jupiter",
+  "HR 1713", // Rigel
+  "HR 2491", // Sirius
+  "HR 168", // Schedar (α Cassiopeiae)
+  "HR 4301", // Dubhe (α Ursae Majoris)
+];
 
 const hourMs = 60 * 60 * 1000;
 const hourLabel = new Intl.DateTimeFormat("en-GB", {
@@ -17,14 +25,18 @@ const hourLabel = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
 });
 
-const ClockHourMarks = memo(function ClockHourMarks({ moments, body, width, height }: ClockHourMarksProps) {
+interface BodyHourMarksProps {
+  times: number[];
+  body: BodyData;
+  width: number;
+  height: number;
+}
+
+function BodyHourMarks({ times, body, width, height }: BodyHourMarksProps) {
   const xs = body["pixelpos x"];
   const ys = body["pixelpos y"];
-  const last = moments.length - 1;
-  if (last < 1 || xs?.length !== moments.length || ys?.length !== moments.length) return null;
-
-  const times = moments.map(Date.parse);
-  if (!times.every(Number.isFinite)) return null;
+  const last = times.length - 1;
+  if (xs?.length !== times.length || ys?.length !== times.length) return null;
 
   const scale = Math.min(width, height);
   const tickHalfLength = scale * 0.017;
@@ -73,9 +85,22 @@ const ClockHourMarks = memo(function ClockHourMarks({ moments, body, width, heig
   if (!marks.length) return null;
 
   return (
-    <g aria-label="Sun hour marks" pointerEvents="none" color="#fff2bf" fill="currentColor"
+    <g aria-label={body.ReadableName?.trim()} pointerEvents="none" color="#fff2bf" fill="currentColor"
       fontSize={fontSize} stroke="#17130a" strokeWidth={scale * 0.003} strokeLinejoin="round" paintOrder="stroke">
       {marks}
+    </g>
+  );
+}
+
+const ClockHourMarks = memo(function ClockHourMarks({ moments, bodies, width, height }: ClockHourMarksProps) {
+  const times = moments.map(Date.parse);
+  if (times.length < 2 || !times.every(Number.isFinite)) return null;
+
+  return (
+    <g aria-label="Celestial hour marks">
+      {hourMarkBodyKeys.map((key) => bodies[key] && (
+        <BodyHourMarks key={key} times={times} body={bodies[key]} width={width} height={height} />
+      ))}
     </g>
   );
 });

@@ -18,10 +18,10 @@ interface ClockScreenSmoothProps {
   onAnimationComplete?: () => void;
   RepeatLimit: number;
   frameDuration: number;
-  showSunHourMarks?: boolean;
+  showHourMarks?: boolean;
 }
 
-function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, showSunHourMarks }: ClockScreenSmoothProps) {
+function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, showHourMarks }: ClockScreenSmoothProps) {
   const totalFrames = MomentsArray.length;
   const totalDuration = frameDuration * totalFrames;
 
@@ -172,8 +172,8 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, a
               </g>
             );
           })}
-          {showSunHourMarks && bodiesInImage.sun && (
-            <ClockHourMarks moments={MomentsArray} body={bodiesInImage.sun} width={refWidth} height={refHeight} />
+          {showHourMarks && (
+            <ClockHourMarks moments={MomentsArray} bodies={bodiesInImage} width={refWidth} height={refHeight} />
           )}
         </svg>
       )}

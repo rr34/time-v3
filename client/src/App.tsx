@@ -70,7 +70,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   const [foregroundOpacity, setForegroundOpacity] = useState(70);
   const [highContrast, setHighContrast] = useState(false);
   const [sixHourView, setSixHourView] = useState(false);
-  const [showSunHourMarks, setShowSunHourMarks] = useState(false);
+  const [showHourMarks, setShowHourMarks] = useState(false);
   const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [compactInstall, setCompactInstall] = useState(false);
@@ -476,7 +476,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
         frameDuration={frameDuration}
         currentIndex={currentIndex}
         setCurrentIndex={setCurrentIndex}
-        showSunHourMarks={showSunHourMarks}
+        showHourMarks={showHourMarks}
         showIntro={!isInstalled && !galleryIntroSeen}
         onIntroComplete={completeGalleryIntro}
       />
@@ -569,11 +569,11 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                         Six-hour view <span className="clock-switch-track" aria-hidden="true" />
                       </button>
                       <button type="button" className="glockenspiel-option clock-menu-switch" role="switch"
-                        aria-checked={showSunHourMarks} onClick={() => {
-                          setShowSunHourMarks((enabled) => !enabled);
+                        aria-checked={showHourMarks} onClick={() => {
+                          setShowHourMarks((enabled) => !enabled);
                           selectGlockenspiel(null);
                         }}>
-                        Sun hour marks <span className="clock-switch-track" aria-hidden="true" />
+                        Celestial hour marks <span className="clock-switch-track" aria-hidden="true" />
                       </button>
                     </>
                   )}
