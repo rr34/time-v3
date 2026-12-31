@@ -13,6 +13,14 @@ import { DailyEventsObj, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
 import { clockAppPath, sceneExportParam, useClockInstall } from "./clockApp";
 
+// The nightly sky cache uses 3-minute UTC steps. stepsPerSample is a stride on
+// that grid, and stepSeconds is playback time per sample in the gallery.
+const galleryCacheStepMs = 3 * 60 * 1000;
+const galleryPresets = {
+  oneHour: { cacheStepsBefore: 10, momentsCount: 21, stepsPerSample: 1, stepSeconds: 1 },
+  sixHours: { cacheStepsBefore: 20, momentsCount: 31, stepsPerSample: 4, stepSeconds: 2 / 3 },
+} as const;
+
 type GlockenspielType = "moonrise_month" | "sunset_year";
 const glockenspielOptions: ReadonlyArray<{
   type: GlockenspielType;
@@ -61,6 +69,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   
   const [foregroundOpacity, setForegroundOpacity] = useState(70);
   const [highContrast, setHighContrast] = useState(false);
+  const [sixHourView, setSixHourView] = useState(false);
   const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [compactInstall, setCompactInstall] = useState(false);
@@ -163,9 +172,8 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   const RepeatLimit = useMemo(() => (
     RepeatLimitParam ? Number(RepeatLimitParam) : 1),
     [RepeatLimitParam]);
-  const frameDuration = useMemo(() => (
-    frameDurationParam ? Number(frameDurationParam) : 1.0),
-    [frameDurationParam]);
+  const galleryPreset = sixHourView ? galleryPresets.sixHours : galleryPresets.oneHour;
+  const frameDuration = frameDurationParam ? Number(frameDurationParam) : galleryPreset.stepSeconds;
   // Glockenspiel display parameters (hard-coded). Adjust here.
   const glockenspielFrameDurations = {
     moonrise_month: 2.0,
@@ -180,13 +188,14 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   const nowDaily = useIntervalTimestamp(24 * 60 * 60 * 1000) + addHours*1000*60*60; // update just daily
 
   const momentsarray_animation = useMemo(() => {
-    // The nightly sky cache is sampled every three minutes on the UTC grid.
-    const stepMs = 3 * 60 * 1000;
-    const center = Math.round(now15Min / stepMs) * stepMs;
-    return Array.from({ length: 21 }, (_, index) =>
-      new Date(center + (index - 10) * stepMs).toISOString()
+    const { cacheStepsBefore, momentsCount, stepsPerSample } = galleryPreset;
+    const center = Math.round(now15Min / galleryCacheStepMs) * galleryCacheStepMs;
+    const firstMoment = center - cacheStepsBefore * galleryCacheStepMs;
+    const sampleStepMs = stepsPerSample * galleryCacheStepMs;
+    return Array.from({ length: momentsCount }, (_, index) =>
+      new Date(firstMoment + index * sampleStepMs).toISOString()
     );
-  }, [now15Min])
+  }, [now15Min, galleryPreset]);
  
   const momentsarray_details = useMemo(() => {
     const momentscount: number = 15*60 + 1; // plus one makes the duration from the beginning to end match stepseconds times the first number.
@@ -279,6 +288,8 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
     MagRankAllMax,
     LatDecFilter
   );
+  const galleryStage = stage === "ready" && !error && photoIds.length > 0 && loadedMoments !== momentsarray_animation
+    ? "sky" : stage;
 
   const gsPhotoIds = useMemo(() => Object.keys(gsImagesSet), [gsImagesSet]);
   const gsEnabled = glockenspielType !== null && glockenspielMoments.length > 0;
@@ -314,7 +325,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
     && typeof longitude === "number" && Math.abs(longitude) <= 180;
   const locationKey = validLocation ? JSON.stringify([latitude, longitude, elevation]) : null;
   const [dailyEvents, setDailyEvents] = useState<{ locationKey: string; data: DailyEventsObj | null } | null>(null);
-  const sceneSource = showSceneExport && hasClock && !glockenspielType && stage === "ready" && !error
+  const sceneSource = showSceneExport && hasClock && !glockenspielType && galleryStage === "ready" && !error
     && loadedMoments === momentsarray_animation && (isInstalled || galleryIntroSeen)
     && activePhoto?.imageUrl && townSquare?.name && dailyEvents?.locationKey === locationKey && dailyEvents.data
     ? {
@@ -369,7 +380,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
     return () => controller.abort();
   }, [locationKey, latitude, longitude, elevation, nowDaily, momentsarray_details]);
 
-  const canChangePhoto = (glockenspielType ? gsStage === "ready" && !glockenspielLoading && !glockenspielError : stage === "ready" && !error)
+  const canChangePhoto = (glockenspielType ? gsStage === "ready" && !glockenspielLoading && !glockenspielError : galleryStage === "ready" && !error)
     && playableIndices.length > 1;
   const canRestartGlockenspiel = glockenspielType !== null && gsStage === "ready"
     && !gsError && !glockenspielLoading && !glockenspielError
@@ -452,7 +463,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
     galleryContent = (
       <ClockGallery
         key={groupSlug ?? groupId ?? "gallery"}
-        stage={stage}
+        stage={galleryStage}
         error={error}
         MomentsArray={momentsarray_animation}
         photoIds={photoIds}
@@ -546,6 +557,15 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                   <button type="button" className="glockenspiel-option" aria-pressed={!glockenspielType} onClick={() => selectGlockenspiel(null)}>
                     Clock Gallery
                   </button>
+                  {!glockenspielType && (
+                    <button type="button" className="glockenspiel-option clock-menu-switch" role="switch"
+                      aria-checked={sixHourView} onClick={() => {
+                        setSixHourView((enabled) => !enabled);
+                        selectGlockenspiel(null);
+                      }}>
+                      Six-hour view <span className="clock-switch-track" aria-hidden="true" />
+                    </button>
+                  )}
                   <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
                   <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
                     {availableGlockenspielen.length === 0 && (
