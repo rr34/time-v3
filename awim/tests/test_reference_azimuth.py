@@ -21,7 +21,7 @@ class ReferenceAzimuthTest(TestCase):
     def test_unknown_offset_keeps_compass_direction_and_signed_movement(self):
         fields = capture_azimuth(ReferenceAzimuthReading(kind="reference", bearing=315, offset=None, rotation=-14))
         self.assertEqual(fields["AzRefObj_GuessAz"], 315)
-        self.assertEqual((fields["RefTripodDirectionMoved"], fields["RefTripod2"]), ("left", 14))
+        self.assertEqual((fields["RefTripodDirectionPivoted"], fields["RefTripod_AfterPivot"]), ("left", 14))
         for field in ("AzRefObj_OneSideActualAz", "AzRefObj_SnappedAz", "Azimuth"):
             self.assertIsNone(fields[field])
         with self.assertRaisesRegex(HTTPException, "cardinal"):
@@ -29,7 +29,7 @@ class ReferenceAzimuthTest(TestCase):
 
     def test_direct_angle_retains_direct_source(self):
         fields = capture_azimuth(DirectAzimuthReading(kind="direct", angle=18))
-        self.assertEqual(fields["AzSource"], "direct from user")
+        self.assertEqual(fields["AzSource"], "user_direct_entry")
         self.assertEqual(fields["Azimuth"], 18)
         self.assertIsNone(fields["AzRefObj_SnappedAz"])
 
@@ -37,10 +37,10 @@ class ReferenceAzimuthTest(TestCase):
         cursor = Mock()
         fields = capture_azimuth(ReferenceAzimuthReading(kind="reference", bearing=0, offset=None, rotation=-9))
         first = dict(fields, photo_id=1, Basename=None, AzRefObj_Name="Library")
-        second = dict(first, photo_id=2, AzRefObj_GuessAz=90, RefTripodDirectionMoved="right")
+        second = dict(first, photo_id=2, AzRefObj_GuessAz=90, RefTripodDirectionPivoted="right")
         other = dict(first, photo_id=3, AzRefObj_Name="Town Hall")
         finalized = dict(first, photo_id=4, Basename="0004")
-        direct = dict(first, photo_id=5, AzSource="direct from user")
+        direct = dict(first, photo_id=5, AzSource="user_direct_entry")
         rows = [first, second, other, finalized, direct]
         def update(_, photo_id, values):
             rows[photo_id - 1].update(values)

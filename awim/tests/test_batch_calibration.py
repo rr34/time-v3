@@ -35,7 +35,7 @@ class BatchCalibrationTest(unittest.TestCase):
             'CamTimeError': 0, 'TZOffset': None,
             'LocationID': None, 'DistanceFromCenter': None,
             'SiteName': 'Town', 'Latitude': 40, 'Longitude': -83, 'PhotoMSL': 200, 'PhotoAGL': 5,
-            'TerrainElevation': 195, 'PhotoAGLDescription': None, 'AzSource': 'direct from user',
+            'TerrainElevation': 195, 'PhotoAGLDescription': None, 'AzSource': 'user_direct_entry',
             'ArtSource': 'direct from user', 'Azimuth': 180, 'Artifae': 10,
         }
         fixture = Path(__file__).resolve().parents[1] / 'calibrations' / 'sony-a7-iii-20mm.json'

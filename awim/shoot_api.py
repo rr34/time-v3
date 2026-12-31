@@ -230,12 +230,12 @@ class Measurements(ClockSettings):
     PhotoAGL: Annotated[float, Field(ge=-12000, le=12000)] | None = None
     TerrainElevation: Annotated[float, Field(ge=-12000, le=12000)] | None = None
     PhotoAGLDescription: Annotated[str, Field(max_length=10000)] | None = None
-    AzSource: Literal["offset from reference object", "direct from user"] | None = None
+    AzSource: Literal["pivot_from_ref_obj", "user_direct_entry"] | None = None
     ArtSource: Literal["direct from user"] | None = None
     Azimuth: Annotated[float, Field(ge=0, lt=360)] | None = None
     Artifae: Annotated[float, Field(ge=-90, le=90)] | None = None
     AzRefObj_Name: ShortText | None = None
-    AzRefObj_Shape: Literal["rectangle", "square", "line", "triangle", "pentagon", "lat long coordinates"] | None = None
+    AzRefObj_Shape: Literal["line", "triangle", "rectangle", "pentagon"] | None = None
     AzRefObj_GuessAz: Bearing | None = None
     AzRefObj_SnappedAz: Bearing | None = None
     AzRefObj_OneSideActualAz: Annotated[float, Field(ge=0, lt=360)] | None = None
@@ -243,9 +243,9 @@ class Measurements(ClockSettings):
     AzRefObj_Pt1Longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
     AzRefObj_Pt2Latitude: Annotated[float, Field(ge=-90, le=90)] | None = None
     AzRefObj_Pt2Longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
-    RefTripodDirectionMoved: Literal["left", "right"] | None = None
-    RefTripod1: Annotated[float, Field(ge=-9999999, le=9999999)] | None = None
-    RefTripod2: Annotated[float, Field(ge=-9999999, le=9999999)] | None = None
+    RefTripodDirectionPivoted: Literal["left", "right"] | None = None
+    RefTripod_BeforePivot: Annotated[float, Field(ge=-9999999, le=9999999)] | None = None
+    RefTripod_AfterPivot: Annotated[float, Field(ge=-9999999, le=9999999)] | None = None
     Orientation: Literal["landscape", "portrait", "square"] | None = None
 
 
@@ -286,18 +286,18 @@ def resolve_reference_azimuth(bearing, offset, movement):
 def capture_azimuth(reading):
     if isinstance(reading, DirectAzimuthReading):
         return {
-            "AzSource": "direct from user",
+            "AzSource": "user_direct_entry",
             "Azimuth": stored_bearing(reading.angle),
             "AzRefObj_SnappedAz": None,
             "AzRefObj_GuessAz": None,
         }
     rotation = round(reading.rotation, 2)
     fields = {
-        "AzSource": "offset from reference object",
+        "AzSource": "pivot_from_ref_obj",
         "AzRefObj_Shape": "rectangle",
-        "RefTripodDirectionMoved": "left" if rotation < 0 else "right",
-        "RefTripod1": 0,
-        "RefTripod2": abs(rotation),
+        "RefTripodDirectionPivoted": "left" if rotation < 0 else "right",
+        "RefTripod_BeforePivot": 0,
+        "RefTripod_AfterPivot": abs(rotation),
         "AzRefObj_GuessAz": None,
     }
     if reading.offset is None:
@@ -571,13 +571,13 @@ def edit_photo(slug: Slug, photo_id: int, payload: Measurements, owner: Owner):
 def unresolved_reference(row):
     return (
         not row["Basename"]
-        and row["AzSource"] == "offset from reference object"
+        and row["AzSource"] == "pivot_from_ref_obj"
         and row["AzRefObj_Shape"] == "rectangle"
         and row["AzRefObj_GuessAz"] is not None
         and row["AzRefObj_SnappedAz"] is None
         and row["AzRefObj_OneSideActualAz"] is None
-        and row["RefTripodDirectionMoved"] in ("left", "right")
-        and row["RefTripod1"] is not None and row["RefTripod2"] is not None
+        and row["RefTripodDirectionPivoted"] in ("left", "right")
+        and row["RefTripod_BeforePivot"] is not None and row["RefTripod_AfterPivot"] is not None
     )
 
 
@@ -593,7 +593,7 @@ def apply_reference_offset(slug: Slug, photo_id: int, payload: ReferenceOffset, 
         offset = stored_bearing(payload.offset)
         if not unresolved_reference(target):
             saved_offset = target["AzRefObj_OneSideActualAz"]
-            if (target["AzSource"] == "offset from reference object"
+            if (target["AzSource"] == "pivot_from_ref_obj"
                     and saved_offset is not None and stored_bearing(saved_offset) == offset
                     and target["AzRefObj_GuessAz"] is not None and target["AzRefObj_SnappedAz"] is not None):
                 return {"updatedCount": 0, "shoot": shoot_response(shoot, rows)}
@@ -604,8 +604,8 @@ def apply_reference_offset(slug: Slug, photo_id: int, payload: ReferenceOffset, 
             same_reference = row["photo_id"] == photo_id or (bool(name) and row["AzRefObj_Name"] == name)
             if not same_reference or not unresolved_reference(row):
                 continue
-            movement = abs(row["RefTripod2"] - row["RefTripod1"])
-            sign = -1 if row["RefTripodDirectionMoved"] == "left" else 1
+            movement = abs(row["RefTripod_AfterPivot"] - row["RefTripod_BeforePivot"])
+            sign = -1 if row["RefTripodDirectionPivoted"] == "left" else 1
             DBshoots.update_measurements(cursor, row["photo_id"], resolve_reference_azimuth(
                 row["AzRefObj_GuessAz"], offset, sign * float(movement),
             ))

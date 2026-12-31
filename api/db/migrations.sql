@@ -2,6 +2,64 @@
 -- Applied blocks are immutable. schema.sql is the pre-migration baseline.
 -- Record writer downtime, locking and recovery in each block.
 
+-- migration 0017: shoot-azimuth-fields
+-- Back up awim and pause photo writers and AWIM serving during apply. The
+-- ALTERs can hold metadata locks. Replay the block to recover after interruption.
+
+ALTER TABLE photos_awim
+  MODIFY COLUMN AzSource ENUM(
+    'offset from reference object',
+    'celestial object in photo',
+    'direct from user',
+    'known camera latlong and pixel coords of point-in-photo with latlong',
+    'known azimuth to pixel in photo',
+    'pivot_from_ref_obj',
+    'celestial_body_in_photo',
+    'user_direct_entry',
+    'camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong',
+    'known_azimuth_to_pixel_in_photo'
+  ) NULL;
+
+UPDATE photos_awim
+SET AzSource = CASE AzSource
+  WHEN 'offset from reference object' THEN 'pivot_from_ref_obj'
+  WHEN 'celestial object in photo' THEN 'celestial_body_in_photo'
+  WHEN 'direct from user' THEN 'user_direct_entry'
+  WHEN 'known camera latlong and pixel coords of point-in-photo with latlong'
+    THEN 'camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong'
+  WHEN 'known azimuth to pixel in photo' THEN 'known_azimuth_to_pixel_in_photo'
+  ELSE AzSource
+END
+WHERE AzSource IN (
+  'offset from reference object',
+  'celestial object in photo',
+  'direct from user',
+  'known camera latlong and pixel coords of point-in-photo with latlong',
+  'known azimuth to pixel in photo'
+);
+
+ALTER TABLE photos_awim
+  MODIFY COLUMN AzSource ENUM(
+    'pivot_from_ref_obj',
+    'celestial_body_in_photo',
+    'user_direct_entry',
+    'camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong',
+    'known_azimuth_to_pixel_in_photo'
+  ) NULL,
+  MODIFY COLUMN AzRefObj_Shape ENUM('line','triangle','rectangle','pentagon') NULL
+    COMMENT 'Number of sides to snap to: line 2, triangle 3, rectangle 4, pentagon 5.',
+  MODIFY COLUMN AzRefObj_Pt1Latitude DECIMAL(8,6) NULL
+    COMMENT 'Latitude of the first point defining a line or side, or of the camera for camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong.',
+  MODIFY COLUMN AzRefObj_Pt1Longitude DECIMAL(9,6) NULL
+    COMMENT 'Longitude of the first point defining a line or side, or of the camera for camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong.',
+  CHANGE COLUMN IF EXISTS RefTripodDirectionMoved RefTripodDirectionPivoted ENUM('left','right') NULL
+    COMMENT 'Left subtracts and right adds to the snapped azimuth.',
+  CHANGE COLUMN IF EXISTS RefTripod1 RefTripod_BeforePivot DECIMAL(9,2) NULL
+    COMMENT 'Usually zero now. A physical tripod could start at a nonzero reading, while a digital tripod can always start at zero.',
+  CHANGE COLUMN IF EXISTS RefTripod2 RefTripod_AfterPivot DECIMAL(9,2) NULL
+    COMMENT 'RefTripod_AfterPivot - RefTripod_BeforePivot = angle pivoted.';
+-- end migration 0017
+
 -- migration 0016: clock-scene-exports
 -- Creates a separate table. Existing clock readers and writers can stay online.
 -- Replay is safe. Back up this table before recovering saved exports.

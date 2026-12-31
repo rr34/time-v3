@@ -213,6 +213,12 @@ const photoColumnRenames = {
   RefAltDiff: "RefArtDiff",
 };
 
+const photoReferenceShapes = ["line", "triangle", "rectangle", "pentagon"];
+
+function enumType(values) {
+  return `enum(${values.map((value) => `'${value}'`).join(",")})`;
+}
+
 const photoColumnTypes = {
   awimTag: "longtext",
   AzRefObj_OneSideActualAz: "decimal(7,2)",
@@ -226,8 +232,8 @@ const photoColumnTypes = {
   Longitude: "decimal(9,6)",
   TZOffset: "decimal(4,2)",
   RefArtDiff: "decimal(7,2)",
-  ...Object.fromEntries(Object.entries(photoEnums).map(([column, values]) =>
-    [column, `enum(${values.map((value) => `'${value}'`).join(",")})`])),
+  ArtSource: enumType(photoEnums.ArtSource),
+  Orientation: enumType(photoEnums.Orientation),
 };
 
 const legacyReferencePoints = [
@@ -369,12 +375,35 @@ async function preflightPhotoTags(connection) {
 
 async function verifyPhotos(connection, version) {
   const columns = await photoColumns(connection);
-  for (const [column, type] of Object.entries(photoColumnTypes)) {
+  const tripodDirectionType = enumType(photoEnums.RefTripodDirectionMoved);
+  const azimuthColumnTypes = version >= 17 ? {
+    AzSource: enumType([
+      "pivot_from_ref_obj",
+      "celestial_body_in_photo",
+      "user_direct_entry",
+      "camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong",
+      "known_azimuth_to_pixel_in_photo",
+    ]),
+    AzRefObj_Shape: enumType(photoReferenceShapes),
+    RefTripodDirectionPivoted: tripodDirectionType,
+    RefTripod_BeforePivot: "decimal(9,2)",
+    RefTripod_AfterPivot: "decimal(9,2)",
+  } : {
+    AzSource: enumType(photoEnums.AzSource),
+    RefTripodDirectionMoved: tripodDirectionType,
+  };
+  const columnRenames = version >= 17 ? {
+    ...photoColumnRenames,
+    RefTripodDirectionMoved: "RefTripodDirectionPivoted",
+    RefTripod1: "RefTripod_BeforePivot",
+    RefTripod2: "RefTripod_AfterPivot",
+  } : photoColumnRenames;
+  for (const [column, type] of Object.entries({ ...photoColumnTypes, ...azimuthColumnTypes })) {
     if (columns.get(column)?.type !== type) {
       throw new Error(`Expected photos_awim.${column} to have type ${type}.`);
     }
   }
-  for (const [old, renamed] of Object.entries(photoColumnRenames)) {
+  for (const [old, renamed] of Object.entries(columnRenames)) {
     if (columns.has(old) || !columns.has(renamed)) {
       throw new Error(`Expected photos_awim.${old} to be renamed to ${renamed}.`);
     }
@@ -594,6 +623,15 @@ async function migrate(mode) {
         }
       }
       if (migration.version === 6) await preflightPhotoTags(connection);
+      if (migration.version === 17 && (mode !== "--plan" || version >= 1)) {
+        const [shapes] = await connection.query(`
+          SELECT DISTINCT AzRefObj_Shape AS shape FROM photos_awim
+          WHERE BINARY AzRefObj_Shape NOT IN (?)
+        `, [photoReferenceShapes]);
+        if (shapes.length) {
+          throw new Error(`Unmapped photo reference shapes: ${JSON.stringify(shapes.map(({ shape }) => shape))}`);
+        }
+      }
       console.log(`${mode === "--plan" ? "Pending" : "Applying"} ${migration.label}`);
       if (mode === "--plan") continue;
 

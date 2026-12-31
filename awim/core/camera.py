@@ -499,7 +499,7 @@ def _photo_angle_geometry(cam_AWIMtag_dictionary, photoshoot_dictionary, image_d
 	az_source = photoshoot_dictionary['AzSource']
 	art_source = photoshoot_dictionary['ArtSource']
 
-	if az_source == 'offset from reference object':
+	if az_source == 'pivot_from_ref_obj':
 		shape = (photoshoot_dictionary['AzRefObj_Shape'] or '').strip().lower()
 		if shape == 'lat long coordinates':
 			point1 = _photo_coordinates(photoshoot_dictionary, 'AzRefObj_Pt1Latitude', 'AzRefObj_Pt1Longitude')
@@ -533,19 +533,19 @@ def _photo_angle_geometry(cam_AWIMtag_dictionary, photoshoot_dictionary, image_d
 		else:
 			raise ValueError('The reference object has no saved snap or guessed direction.')
 		dev_dict['AzRefObj_SnappedAz'] = snapped_az
-		tripod_direction = photoshoot_dictionary['RefTripodDirectionMoved']
-		if tripod_direction not in ('left', 'right'):
+		tripod_direction_pivoted = photoshoot_dictionary['RefTripodDirectionPivoted']
+		if tripod_direction_pivoted not in ('left', 'right'):
 			raise ValueError('Tripod direction must be left or right.')
-		tripod1 = float(photoshoot_dictionary['RefTripod1'])
-		tripod2 = float(photoshoot_dictionary['RefTripod2'])
-		sign = 1 if tripod_direction == 'right' else -1
-		azimuth = (snapped_az + sign * abs(tripod2 - tripod1)) % 360
+		tripod_before_pivot = float(photoshoot_dictionary['RefTripod_BeforePivot'])
+		tripod_after_pivot = float(photoshoot_dictionary['RefTripod_AfterPivot'])
+		sign = 1 if tripod_direction_pivoted == 'right' else -1
+		azimuth = (snapped_az + sign * abs(tripod_after_pivot - tripod_before_pivot)) % 360
 		source_str = f'Azimuth adjustment from {shape} reference using tripod readings.'
 	elif az_source in (
-		'direct from user',
-		'celestial object in photo',
-		'known camera latlong and pixel coords of point-in-photo with latlong',
-		'known azimuth to pixel in photo',
+		'user_direct_entry',
+		'celestial_body_in_photo',
+		'camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong',
+		'known_azimuth_to_pixel_in_photo',
 	) and photoshoot_dictionary['Azimuth'] is not None:
 		azimuth = float(photoshoot_dictionary['Azimuth'])
 		source_str = f'Azimuth from {az_source}.'

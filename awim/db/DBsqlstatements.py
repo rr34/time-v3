@@ -21,7 +21,7 @@ SELECT p.photo_id, p.SiteName, p.Basename, p.CameraReference, p.UploadedFilename
        p.Azimuth, p.Artifae, p.AzRefObj_Shape, p.AzRefObj_GuessAz, p.AzRefObj_SnappedAz,
        p.AzRefObj_OneSideActualAz, p.AzRefObj_Pt1Latitude, p.AzRefObj_Pt1Longitude,
        p.AzRefObj_Pt2Latitude, p.AzRefObj_Pt2Longitude,
-       p.RefTripodDirectionMoved, p.RefTripod1, p.RefTripod2
+       p.RefTripodDirectionPivoted, p.RefTripod_BeforePivot, p.RefTripod_AfterPivot
 FROM photos_awim p
 JOIN photos_groups_join pg ON pg.PhotoID = p.photo_id
 JOIN photos_groups g ON g.group_id = pg.GroupID
