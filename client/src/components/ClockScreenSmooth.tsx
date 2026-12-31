@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { moonSVGPath } from "../utils/functions";
 import { BodiesDict, awimTag } from "../types/interfaces";
 import ClockScreenFrame from "./ClockScreenFrame";
+import ClockHourMarks from "./ClockHourMarks";
 import type { ClockImageVariant } from "../types/interfaces";
 import { bodyStyleMap, getSkyColorFromArtifae, radiusFromMagnitude } from "./clockScreenUtils";
 
@@ -17,9 +18,10 @@ interface ClockScreenSmoothProps {
   onAnimationComplete?: () => void;
   RepeatLimit: number;
   frameDuration: number;
+  showSunHourMarks?: boolean;
 }
 
-function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration }: ClockScreenSmoothProps) {
+function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, showSunHourMarks }: ClockScreenSmoothProps) {
   const totalFrames = MomentsArray.length;
   const totalDuration = frameDuration * totalFrames;
 
@@ -170,6 +172,9 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, a
               </g>
             );
           })}
+          {showSunHourMarks && bodiesInImage.sun && (
+            <ClockHourMarks moments={MomentsArray} body={bodiesInImage.sun} width={refWidth} height={refHeight} />
+          )}
         </svg>
       )}
     </ClockScreenFrame>

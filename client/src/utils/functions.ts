@@ -61,13 +61,15 @@ export function moonSVGPath(phaseAngle: number, rm: number) {
     return svgPath;
 }
 
+export const industrialTimeZone = 'US/Eastern';
+
 export function formatIndustrialDate(timestampMs: number, showTime = true) {
     const options: Intl.DateTimeFormatOptions = {
         weekday: 'long',
         day: 'numeric',
         month: 'long',
         year: 'numeric',
-        timeZone: 'US/Eastern',
+        timeZone: industrialTimeZone,
     };
 
     if (showTime) {

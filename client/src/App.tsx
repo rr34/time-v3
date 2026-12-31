@@ -70,6 +70,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   const [foregroundOpacity, setForegroundOpacity] = useState(70);
   const [highContrast, setHighContrast] = useState(false);
   const [sixHourView, setSixHourView] = useState(false);
+  const [showSunHourMarks, setShowSunHourMarks] = useState(false);
   const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [compactInstall, setCompactInstall] = useState(false);
@@ -475,6 +476,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
         frameDuration={frameDuration}
         currentIndex={currentIndex}
         setCurrentIndex={setCurrentIndex}
+        showSunHourMarks={showSunHourMarks}
         showIntro={!isInstalled && !galleryIntroSeen}
         onIntroComplete={completeGalleryIntro}
       />
@@ -558,13 +560,22 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                     Clock Gallery
                   </button>
                   {!glockenspielType && (
-                    <button type="button" className="glockenspiel-option clock-menu-switch" role="switch"
-                      aria-checked={sixHourView} onClick={() => {
-                        setSixHourView((enabled) => !enabled);
-                        selectGlockenspiel(null);
-                      }}>
-                      Six-hour view <span className="clock-switch-track" aria-hidden="true" />
-                    </button>
+                    <>
+                      <button type="button" className="glockenspiel-option clock-menu-switch" role="switch"
+                        aria-checked={sixHourView} onClick={() => {
+                          setSixHourView((enabled) => !enabled);
+                          selectGlockenspiel(null);
+                        }}>
+                        Six-hour view <span className="clock-switch-track" aria-hidden="true" />
+                      </button>
+                      <button type="button" className="glockenspiel-option clock-menu-switch" role="switch"
+                        aria-checked={showSunHourMarks} onClick={() => {
+                          setShowSunHourMarks((enabled) => !enabled);
+                          selectGlockenspiel(null);
+                        }}>
+                        Sun hour marks <span className="clock-switch-track" aria-hidden="true" />
+                      </button>
+                    </>
                   )}
                   <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>
                   <div className="glockenspiel-choices" role="group" aria-labelledby="clock-glockenspiel-heading">
