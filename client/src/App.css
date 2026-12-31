@@ -555,6 +555,18 @@ body:has(.clock-app-installed) {
   background: #5f513a;
 }
 
+.clock-hour-mark-select select {
+  min-width: 0;
+  min-height: 2.5rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #c2beb6;
+  border-radius: 0.35rem;
+  background: #30302f;
+  color: inherit;
+  color-scheme: dark;
+  font: inherit;
+}
+
 .clock-copy-link {
   display: flex;
   align-items: center;

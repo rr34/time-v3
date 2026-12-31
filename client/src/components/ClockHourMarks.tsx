@@ -1,21 +1,18 @@
 import { memo } from "react";
 import type { BodiesDict, BodyData } from "../types/interfaces";
 import { industrialTimeZone } from "../utils/functions";
+import { bodyStyleMap, getStarFill, hourMarkSolarSystemBodies, hourMarkStars } from "./clockScreenUtils";
 
 interface ClockHourMarksProps {
   moments: string[];
   bodies: BodiesDict;
   width: number;
   height: number;
+  magRankAllMax: number;
+  selection: string;
 }
 
-const hourMarkBodyKeys = [
-  "sun", "moon", "venus", "mars", "jupiter",
-  "HR 1713", // Rigel
-  "HR 2491", // Sirius
-  "HR 168", // Schedar (α Cassiopeiae)
-  "HR 4301", // Dubhe (α Ursae Majoris)
-];
+const allBodyKeys = [...hourMarkSolarSystemBodies, ...hourMarkStars].map(({ key }) => key);
 
 const hourMs = 60 * 60 * 1000;
 const hourLabel = new Intl.DateTimeFormat("en-GB", {
@@ -30,9 +27,10 @@ interface BodyHourMarksProps {
   body: BodyData;
   width: number;
   height: number;
+  fill: string;
 }
 
-function BodyHourMarks({ times, body, width, height }: BodyHourMarksProps) {
+function BodyHourMarks({ times, body, width, height, fill }: BodyHourMarksProps) {
   const xs = body["pixelpos x"];
   const ys = body["pixelpos y"];
   const last = times.length - 1;
@@ -75,7 +73,8 @@ function BodyHourMarks({ times, body, width, height }: BodyHourMarksProps) {
         <line x1={x - normalX * tickHalfLength} y1={y - normalY * tickHalfLength}
           x2={x + normalX * tickHalfLength} y2={y + normalY * tickHalfLength}
           stroke="currentColor" strokeWidth={scale * 0.004} strokeLinecap="round" />
-        <text x={labelX} y={labelY} textAnchor="middle" dominantBaseline="middle">
+        <text x={labelX} y={labelY} textAnchor="middle" dominantBaseline="middle"
+          stroke="black" strokeWidth={scale * 0.005} strokeLinejoin="round" paintOrder="stroke">
           {hourLabel.format(hour)}
         </text>
       </g>
@@ -85,22 +84,27 @@ function BodyHourMarks({ times, body, width, height }: BodyHourMarksProps) {
   if (!marks.length) return null;
 
   return (
-    <g aria-label={body.ReadableName?.trim()} pointerEvents="none" color="#fff2bf" fill="currentColor"
-      fontSize={fontSize} stroke="#17130a" strokeWidth={scale * 0.003} strokeLinejoin="round" paintOrder="stroke">
+    <g aria-label={body.ReadableName?.trim()} pointerEvents="none" color={fill} fill="currentColor" fontSize={fontSize}>
       {marks}
     </g>
   );
 }
 
-const ClockHourMarks = memo(function ClockHourMarks({ moments, bodies, width, height }: ClockHourMarksProps) {
+const ClockHourMarks = memo(function ClockHourMarks({ moments, bodies, width, height, magRankAllMax, selection }: ClockHourMarksProps) {
   const times = moments.map(Date.parse);
   if (times.length < 2 || !times.every(Number.isFinite)) return null;
+  const keys = selection === "all" ? allBodyKeys : [selection];
 
   return (
     <g aria-label="Celestial hour marks">
-      {hourMarkBodyKeys.map((key) => bodies[key] && (
-        <BodyHourMarks key={key} times={times} body={bodies[key]} width={width} height={height} />
-      ))}
+      {keys.map((key) => {
+        const body = bodies[key];
+        if (!body) return null;
+        const type = body.type?.toLowerCase();
+        const baseFill = bodyStyleMap[key]?.fill ?? bodyStyleMap[type]?.fill ?? "white";
+        const fill = type === "star" ? getStarFill(baseFill, body.MagRankAll, magRankAllMax) : baseFill;
+        return <BodyHourMarks key={key} times={times} body={body} width={width} height={height} fill={fill} />;
+      })}
     </g>
   );
 });

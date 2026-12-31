@@ -18,11 +18,11 @@ interface ClockGalleryProps {
   currentIndex: number;
   setCurrentIndex: (i: number) => void;
   mode?: ClockScreenMode;
-  showHourMarks?: boolean;
+  hourMarkSelection?: string;
   showIntro?: boolean;
   onIntroComplete?: () => void;
 }
-function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroData, bodiesInImages, MagRankAllMax, RepeatLimit, frameDuration, currentIndex, setCurrentIndex, mode, showHourMarks, showIntro, onIntroComplete }: ClockGalleryProps) {
+function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroData, bodiesInImages, MagRankAllMax, RepeatLimit, frameDuration, currentIndex, setCurrentIndex, mode, hourMarkSelection, showIntro, onIntroComplete }: ClockGalleryProps) {
   const [handoff, setHandoff] = useState(false);
 
   if (error) return <p role="status">The sky data couldn’t be loaded.</p>;
@@ -55,7 +55,7 @@ function ClockGallery({ stage, error, MomentsArray, photoIds, imagesSet, astroDa
         RepeatLimit={RepeatLimit}
         frameDuration={frameDuration}
         mode={mode}
-        showHourMarks={showHourMarks}
+        hourMarkSelection={hourMarkSelection}
       />}
       {showIntro && onIntroComplete && <ClockIntro
         stage={stage}

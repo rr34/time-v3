@@ -8,6 +8,7 @@ import ClockGallery from './components/ClockGallery';
 import ClockSceneExport from "./components/ClockSceneExport";
 import ClockDirectory from "./components/ClockDirectory";
 import { ClockSectionButton, CopyClockLink, GalleryControls } from "./components/ClockControls";
+import { hourMarkSolarSystemBodies, hourMarkStars } from "./components/clockScreenUtils";
 import { useClockGalleryData } from "./utils/useClockGalleryData";
 import { DailyEventsObj, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
@@ -70,7 +71,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   const [foregroundOpacity, setForegroundOpacity] = useState(70);
   const [highContrast, setHighContrast] = useState(false);
   const [sixHourView, setSixHourView] = useState(false);
-  const [showHourMarks, setShowHourMarks] = useState(false);
+  const [hourMarkSelection, setHourMarkSelection] = useState("");
   const [showStrings, setShowStrings] = useState(false);
   const [showGlockenspielPicker, setShowGlockenspielPicker] = useState(false);
   const [compactInstall, setCompactInstall] = useState(false);
@@ -291,6 +292,17 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   );
   const galleryStage = stage === "ready" && !error && photoIds.length > 0 && loadedMoments !== momentsarray_animation
     ? "sky" : stage;
+  const rankedHourMarkStars = useMemo(() => hourMarkStars
+    .map((star) => {
+      const body = astroData[star.key];
+      const rank = body?.MagRankAll ?? star.rank;
+      const label = star.useConstellationLabel
+        ? `α ${body?.ConstellationFullName?.trim() || star.name}`
+        : rank == null ? star.name : `${rank}. ${star.name}`;
+      return { key: star.key, rank, label };
+    })
+    .sort((first, second) => (first.rank ?? Number.MAX_SAFE_INTEGER) - (second.rank ?? Number.MAX_SAFE_INTEGER)),
+  [astroData]);
 
   const gsPhotoIds = useMemo(() => Object.keys(gsImagesSet), [gsImagesSet]);
   const gsEnabled = glockenspielType !== null && glockenspielMoments.length > 0;
@@ -476,7 +488,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
         frameDuration={frameDuration}
         currentIndex={currentIndex}
         setCurrentIndex={setCurrentIndex}
-        showHourMarks={showHourMarks}
+        hourMarkSelection={hourMarkSelection}
         showIntro={!isInstalled && !galleryIntroSeen}
         onIntroComplete={completeGalleryIntro}
       />
@@ -568,13 +580,17 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
                         }}>
                         Six-hour view <span className="clock-switch-track" aria-hidden="true" />
                       </button>
-                      <button type="button" className="glockenspiel-option clock-menu-switch" role="switch"
-                        aria-checked={showHourMarks} onClick={() => {
-                          setShowHourMarks((enabled) => !enabled);
-                          selectGlockenspiel(null);
-                        }}>
-                        Celestial hour marks <span className="clock-switch-track" aria-hidden="true" />
-                      </button>
+                      <label className="glockenspiel-option clock-hour-mark-select">
+                        Celestial hour marks
+                        <select value={hourMarkSelection} onChange={(event) => setHourMarkSelection(event.target.value)}>
+                          <option value="">None</option>
+                          {hourMarkSolarSystemBodies.map(({ key, name }) => <option key={key} value={key}>{name}</option>)}
+                          {rankedHourMarkStars.map(({ key, label }) => (
+                            <option key={key} value={key}>{label}</option>
+                          ))}
+                          <option value="all">All</option>
+                        </select>
+                      </label>
                     </>
                   )}
                   <h2 className="glockenspiel-heading" id="clock-glockenspiel-heading">Glockenspielen</h2>

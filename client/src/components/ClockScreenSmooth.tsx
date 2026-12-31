@@ -4,7 +4,7 @@ import { BodiesDict, awimTag } from "../types/interfaces";
 import ClockScreenFrame from "./ClockScreenFrame";
 import ClockHourMarks from "./ClockHourMarks";
 import type { ClockImageVariant } from "../types/interfaces";
-import { bodyStyleMap, getSkyColorFromArtifae, radiusFromMagnitude } from "./clockScreenUtils";
+import { bodyStyleMap, getSkyColorFromArtifae, getStarFill, radiusFromMagnitude } from "./clockScreenUtils";
 
 interface ClockScreenSmoothProps {
   MomentsArray: string[];
@@ -18,10 +18,10 @@ interface ClockScreenSmoothProps {
   onAnimationComplete?: () => void;
   RepeatLimit: number;
   frameDuration: number;
-  showHourMarks?: boolean;
+  hourMarkSelection?: string;
 }
 
-function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, showHourMarks }: ClockScreenSmoothProps) {
+function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, awimtag, astroData, bodiesInImage, MagRankAllMax, onAnimationComplete, RepeatLimit, frameDuration, hourMarkSelection }: ClockScreenSmoothProps) {
   const totalFrames = MomentsArray.length;
   const totalDuration = frameDuration * totalFrames;
 
@@ -75,20 +75,12 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, a
             const baseStyle = bodyStyleMap[nameKey] || bodyStyleMap[type] || { fill: "white", radius: 3 };
 
             let radius = baseStyle.radius;
-            let effectiveFill = baseStyle.fill;
             if (type === "star") {
               const visualMag = bodyData["VisualMagnitude"] !== undefined ? bodyData["VisualMagnitude"] : 6;
               radius = radiusFromMagnitude(visualMag);
-
-              const rank = Number(bodyData["MagRankAll"]);
-              if (!Number.isFinite(rank)) {
-                effectiveFill = "gray";
-              } else if (rank > MagRankAllMax) {
-                effectiveFill = "lightblue";
-              }
             }
 
-            const fill = effectiveFill;
+            const fill = type === "star" ? getStarFill(baseStyle.fill, bodyData.MagRankAll, MagRankAllMax) : baseStyle.fill;
             const stroke = baseStyle.stroke || "none";
             const visibleArr = xArr.map((x, i) => {
               const y = yArr[i];
@@ -172,8 +164,9 @@ function ClockScreenSmooth({ MomentsArray, imageSrc, imageVariants, photoName, a
               </g>
             );
           })}
-          {showHourMarks && (
-            <ClockHourMarks moments={MomentsArray} bodies={bodiesInImage} width={refWidth} height={refHeight} />
+          {hourMarkSelection && (
+            <ClockHourMarks moments={MomentsArray} bodies={bodiesInImage} width={refWidth} height={refHeight}
+              magRankAllMax={MagRankAllMax} selection={hourMarkSelection} />
           )}
         </svg>
       )}
