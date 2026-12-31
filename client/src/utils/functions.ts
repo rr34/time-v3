@@ -14,6 +14,10 @@ export function useIntervalTimestamp(intervalMs: number) {
   return nowMs;
 }
 
+export function clockStringsTimestamp(nowMs: number, addHours: number) {
+  return nowMs + addHours * 60 * 60 * 1000;
+}
+
 
 export function msToTime(timeperiod: number, include_seconds = true, include_plussign = false) {
     const isNegative = timeperiod < 0;

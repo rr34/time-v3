@@ -4,7 +4,6 @@ import express from "express";
 import { getClockScene, getClockSceneSource, listClockScenes, saveClockScene } from "./database.js";
 import { describeClockImage } from "./clock-images.js";
 
-const schemaVersion = 1;
 const composition = { width: 1080, height: 1350, fps: 30, dissolveFrames: 9 };
 const sunEventKinds = ["sunrise", "high noon", "sunset", "midnight"];
 const tokenPattern = /^[A-Za-z0-9]{48,128}$/u;
@@ -57,26 +56,32 @@ const isIsoTimestamp = (value) => typeof value === "string" && value.length === 
 
 export function parseClockScene(body) {
   const { requestId, clock, groupId, photoId, imageUrl, width, height, imageOpacity,
-    skyElements, durationSeconds, moments, location, sunTimes } = body ?? {};
+    skyElements, durationSeconds, moments, industrialMomentUtc, location, sunTimes } = body ?? {};
   if (typeof requestId !== "string" || !uuidPattern.test(requestId)
     || (clock != null ? typeof clock !== "string" || clock.length > 100 || !clockSlugPattern.test(clock) : !validId(groupId))
     || !validId(photoId) || typeof imageUrl !== "string"
     || !validId(width) || width > 50000 || !validId(height) || height > 50000
     || !Number.isFinite(imageOpacity) || imageOpacity < 0 || imageOpacity > 1
     || !Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 3600
-    || !Array.isArray(moments) || moments.length !== 21
-    || !moments.every((moment, i) => isIsoTimestamp(moment) && Date.parse(moment) - Date.parse(moments[0]) === i * 180000)
+    || !Array.isArray(moments) || moments.length < 2
+    || !moments.every((moment, i) => isIsoTimestamp(moment) && (i === 0 || moment > moments[i - 1]))
     || !Array.isArray(skyElements) || skyElements[0]?.tag !== "rect"
     || skyElements[0]?.children?.[0]?.attributes?.find(([name]) => name === "dur")?.[1] !== `${durationSeconds}s`
     || typeof location !== "string" || !location.trim() || location.length > 256
     || !Array.isArray(sunTimes) || sunTimes.length < 5 || sunTimes.length > 32
-    || !sunTimes.every((time, i) => isIsoTimestamp(time) && (i === 0 || time > sunTimes[i - 1]))
-    || sunTimes[0] > moments[10] || sunTimes.at(-1) <= moments[10]) {
-    throw new Error("A photo, its one-hour sweep, and matching Sun clock strings are required.");
+    || !sunTimes.every((time, i) => isIsoTimestamp(time) && (i === 0 || time > sunTimes[i - 1]))) {
+    throw new Error("A photo, its sky sweep, and matching Sun clock strings are required.");
+  }
+  // Older clock pages only sent the centered, 21-sample one-hour sweep.
+  const legacy = industrialMomentUtc === undefined && moments.length === 21
+    && moments.every((moment, i) => Date.parse(moment) - Date.parse(moments[0]) === i * 180000);
+  const clockMoment = legacy ? moments[10] : industrialMomentUtc;
+  if (!isIsoTimestamp(clockMoment) || sunTimes[0] > clockMoment || sunTimes.at(-1) <= clockMoment) {
+    throw new Error("Sun events must cover the industrial moment.");
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" font-family="Inter, system-ui, Avenir, Helvetica, Arial, sans-serif">${skyElements.map((node) => svgNode(node)).join("")}</svg>`;
   return {
-    requestId, clock, groupId, photoId, imageUrl, centerAtUtc: moments[10],
+    requestId, clock, groupId, photoId, imageUrl, industrialMomentUtc: clockMoment, schemaVersion: legacy ? 1 : 2,
     sky: { svg, durationSeconds, moments },
     photo: { width, height, imageOpacity },
     clockStrings: {
@@ -130,7 +135,7 @@ export function createClockSceneExportRouter({ token, mediaBaseUrl }) {
 
     const sceneId = await saveClockScene({
       requestId: capture.requestId, groupId: source.groupId, photoId: capture.photoId,
-      clock: source.clock, centerAtUtc: capture.centerAtUtc, schemaVersion,
+      clock: source.clock, industrialMomentUtc: capture.industrialMomentUtc, schemaVersion: capture.schemaVersion,
       scene: {
         composition,
         photo: { ...capture.photo, imageUrl },

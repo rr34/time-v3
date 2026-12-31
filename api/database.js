@@ -34,16 +34,18 @@ export async function getClockSceneSource({ clock, groupId, photoId }) {
   return row;
 }
 
+// Migration 0016 named the saved clock timestamp center_at_utc.
 const clockSceneFields = `scene_id AS sceneId, clock_slug AS clock, photo_id AS photoId,
-    center_at_utc AS centerAtUtc, created_at_utc AS createdAtUtc, schema_version AS schemaVersion`;
+    center_at_utc AS industrialMomentUtc, center_at_utc AS centerAtUtc,
+    created_at_utc AS createdAtUtc, schema_version AS schemaVersion`;
 
-export async function saveClockScene({ requestId, groupId, photoId, clock, centerAtUtc, schemaVersion, scene }) {
+export async function saveClockScene({ requestId, groupId, photoId, clock, industrialMomentUtc, schemaVersion, scene }) {
   const [result] = await pool.execute(`
     INSERT INTO clock_scene_exports
       (request_id, group_id, photo_id, clock_slug, center_at_utc, schema_version, scene_json, created_at_utc)
     VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))
     ON DUPLICATE KEY UPDATE scene_id = LAST_INSERT_ID(scene_id)
-  `, [requestId, groupId, photoId, clock, new Date(centerAtUtc), schemaVersion, JSON.stringify(scene)]);
+  `, [requestId, groupId, photoId, clock, new Date(industrialMomentUtc), schemaVersion, JSON.stringify(scene)]);
   return result.insertId;
 }
 

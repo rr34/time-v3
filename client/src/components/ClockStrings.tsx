@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/functions";
+import { clockStringsTimestamp, formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/functions";
 import type { DailyEventsObj } from "../types/interfaces";
 import "./ClockStrings.css";
 
@@ -102,7 +102,7 @@ interface ClockStringsProps {
 const ClockStrings = ({ deo, addHours, locationName }: ClockStringsProps) => {
   const [searchParams] = useSearchParams();
   const debug = searchParams.get("debug") === "1";
-  const nowSecond = useIntervalTimestamp(1000) + addHours*1000*60*60; // update every second and allow for addHours parameter
+  const nowSecond = clockStringsTimestamp(useIntervalTimestamp(1000), addHours);
   const [sunIndex, setSunIndex] = useState(0);
   const [moonIndex, setMoonIndex] = useState(0);
   const [detailIndex, setDetailIndex] = useState(0);

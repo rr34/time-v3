@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "node --check index.js && node --check database.js && node --check db/migrate.mjs && node --check clock-images.js && node --check clock-admin.js && node --check clock-scenes.js && node --check clock-image-publishing.js && node --check scripts/clock-images.mjs && node --check ../cloudflare/time-v3-images/worker.mjs",
-    "test": "npm run check",
+    "test": "npm run check && node --test clock-scenes.test.js",
     "dev": "nodemon index.js",
     "start": "node index.js",
     "db:plan": "node db/migrate.mjs --plan",

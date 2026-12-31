@@ -119,19 +119,25 @@ its existing server-side clock admin credential.
 
 | Method and path (relative to the clock-admin base) | Response |
 | --- | --- |
-| `GET /scenes` | Paginated `{items, nextAfterId}` with each scene’s ID, clock slug, photo ID, location, center time, save time, and schema version. Supports `afterId` and `limit`. |
+| `GET /scenes` | Paginated `{items, nextAfterId}` with each scene’s ID, clock slug, photo ID, location, industrial moment, save time, and schema version. Supports `afterId` and `limit`. |
 | `GET /scenes/{sceneId}` | The scene metadata and its saved export in `scene`. |
 
-### Version 1 input props
+### Version 2 input props
 
 | Field | Meaning |
 | --- | --- |
 | `sceneId` | Time V3’s export ID. Agent assigns its editing sequence separately. |
-| `centerAtUtc` | Center moment in UTC. Use as publishing metadata and as the starting instant for the Sun readout. |
+| `industrialMomentUtc` | The time the clock strings were showing when the scene was captured, including any clock time offset. Use as off-screen publishing metadata and as the starting instant for the Sun readout. |
 | `scene.composition` | Width 1080, height 1350, 30 fps, and a 9-frame dissolve. |
 | `scene.photo` | Content-addressed `imageUrl`, native overlay coordinate `width` and `height`, and `imageOpacity` for foreground compositing. |
-| `scene.sky` | Inline SVG in `svg`, its original animation cycle length in `durationSeconds`, and 21 UTC samples in `moments`. The samples run from 30 minutes before the center to 30 minutes after it. |
+| `scene.sky` | Inline SVG in `svg`, the original playback cycle length in `durationSeconds`, and the selected gallery sweep’s ordered UTC samples in `moments`. Read the first and last samples for the sky window. |
 | `scene.clockStrings` | `location`, date `locale`, `timeZone`, and `dateFormat`, ordered `sunEvents` with `kind` and `atUtc`, and the clock’s `css` with its numeric font embedded. |
+
+The gallery currently exports either a one-hour sweep with 21 samples or a
+six-hour sweep with 31 samples. The sky window follows the gallery preset.
+The API also returns `centerAtUtc` as a compatibility alias for
+`industrialMomentUtc`. For saved version 1 scenes, both fields contain the
+original one-hour midpoint.
 
 Use one fixed crop in source-image coordinates. Put the SVG behind the photo at
 the same scale and apply the crop to both together. Mount the SVG inline and
@@ -141,8 +147,8 @@ seek just before the cycle boundary to keep the last sky state visible.
 Drive the seek from the sky clip’s local frame so the worker can render frames
 independently and repeatably.
 
-For the context card, add `Math.floor(cardFrame / fps)` seconds to the center
-instant. At that instant take the latest Sun event at or before it and the
+For the context card, add `Math.floor(cardFrame / fps)` seconds to
+`industrialMomentUtc`. At that instant take the latest Sun event at or before it and the
 first event after it. Format the two differences as `H:MM:SS`, with the first
 counting up and the second counting down. The line is
 `{elapsed} since {previous kind}, {remaining} until {next kind}`. Use the

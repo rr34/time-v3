@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent } from "react";
+import { clockStringsTimestamp } from "../utils/functions";
 
 interface SkyElement {
   tag: string;
@@ -38,10 +39,12 @@ interface SceneSource {
   moments: string[];
   location: string;
   sunTimes: number[];
+  addHours: number;
 }
 
-interface SceneCapture extends Omit<SceneSource, "sunTimes"> {
+interface SceneCapture extends Omit<SceneSource, "sunTimes" | "addHours"> {
   requestId: string;
+  industrialMomentUtc: string;
   sunTimes: string[];
   width: number;
   height: number;
@@ -56,20 +59,23 @@ interface ClockSceneExportProps {
   ready: boolean;
 }
 
-function captureScene({ sunTimes, ...source }: SceneSource, gallery: HTMLElement | null): SceneCapture {
+function captureScene({ sunTimes, addHours, ...source }: SceneSource, gallery: HTMLElement | null): SceneCapture {
+  const industrialMoment = clockStringsTimestamp(Date.now(), addHours);
   const overlay = gallery?.querySelector<SVGSVGElement>(".clock-gallery .celestial-overlay");
   const image = gallery?.querySelector<HTMLImageElement>(".clock-gallery .clock-image");
   const duration = overlay?.querySelector("rect > animate")?.getAttribute("dur");
   if (!overlay || !image || !duration?.endsWith("s")) {
     throw new Error("Wait for the clock view to finish loading.");
   }
-  if (sunTimes.some((time) => !Number.isFinite(time))) {
+  if (!Number.isFinite(industrialMoment) || sunTimes.some((time) => !Number.isFinite(time))
+    || !sunTimes.some((time) => time <= industrialMoment) || !sunTimes.some((time) => time > industrialMoment)) {
     throw new Error("The Sun clock strings are unavailable for this moment.");
   }
   const { width, height } = overlay.viewBox.baseVal;
   return {
     ...source,
     requestId: crypto.randomUUID(),
+    industrialMomentUtc: new Date(industrialMoment).toISOString(),
     sunTimes: sunTimes.map((time) => new Date(time).toISOString()),
     width,
     height,
