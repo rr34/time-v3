@@ -467,6 +467,9 @@ def get_ref_px_sixths_grid(source_image_path, ref_px, *, image_size=None):
     return ref_px, img_grid_pxs
 
 
+AZIMUTH_REFERENCE_SIDES = {"line": 2, "triangle": 3, "rectangle": 4, "pentagon": 5}
+
+
 # user guesses an azimuth lined up with a structure of known orientation and this function gives the exact azimuth of the structure's side closest to the guess
 def closest_to_x_sides(guess_angle, oneside_angle, number_sides):
     sides_angles = []

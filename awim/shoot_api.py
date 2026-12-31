@@ -230,7 +230,11 @@ class Measurements(ClockSettings):
     PhotoAGL: Annotated[float, Field(ge=-12000, le=12000)] | None = None
     TerrainElevation: Annotated[float, Field(ge=-12000, le=12000)] | None = None
     PhotoAGLDescription: Annotated[str, Field(max_length=10000)] | None = None
-    AzSource: Literal["pivot_from_ref_obj", "user_direct_entry"] | None = None
+    AzSource: Literal[
+        "pivot_from_ref_obj", "celestial_body_in_photo", "user_direct_entry",
+        "camera_latlong_and_pixel_coords_of_point_in_photo_with_latlong",
+        "known_azimuth_to_pixel_in_photo",
+    ] | None = None
     ArtSource: Literal["direct from user"] | None = None
     Azimuth: Annotated[float, Field(ge=0, lt=360)] | None = None
     Artifae: Annotated[float, Field(ge=-90, le=90)] | None = None
@@ -273,9 +277,11 @@ def stored_bearing(angle):
     return round(float(angle), 2) % 360
 
 
-def resolve_reference_azimuth(bearing, offset, movement):
+def resolve_reference_azimuth(bearing, offset, movement, shape="rectangle"):
     offset = stored_bearing(offset)
-    snapped = stored_bearing(awimlib.closest_to_x_sides(float(bearing), offset, 4))
+    snapped = stored_bearing(awimlib.closest_to_x_sides(
+        float(bearing), offset, awimlib.AZIMUTH_REFERENCE_SIDES[shape],
+    ))
     return {
         "AzRefObj_OneSideActualAz": offset,
         "AzRefObj_SnappedAz": snapped,
@@ -572,7 +578,7 @@ def unresolved_reference(row):
     return (
         not row["Basename"]
         and row["AzSource"] == "pivot_from_ref_obj"
-        and row["AzRefObj_Shape"] == "rectangle"
+        and row["AzRefObj_Shape"] in awimlib.AZIMUTH_REFERENCE_SIDES
         and row["AzRefObj_GuessAz"] is not None
         and row["AzRefObj_SnappedAz"] is None
         and row["AzRefObj_OneSideActualAz"] is None
@@ -607,7 +613,7 @@ def apply_reference_offset(slug: Slug, photo_id: int, payload: ReferenceOffset, 
             movement = abs(row["RefTripod_AfterPivot"] - row["RefTripod_BeforePivot"])
             sign = -1 if row["RefTripodDirectionPivoted"] == "left" else 1
             DBshoots.update_measurements(cursor, row["photo_id"], resolve_reference_azimuth(
-                row["AzRefObj_GuessAz"], offset, sign * float(movement),
+                row["AzRefObj_GuessAz"], offset, sign * float(movement), row["AzRefObj_Shape"],
             ))
             count += 1
         return {"updatedCount": count, "shoot": shoot_response(shoot, batch_photos(cursor, group_id))}

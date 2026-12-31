@@ -515,7 +515,7 @@ def _photo_angle_geometry(cam_AWIMtag_dictionary, photoshoot_dictionary, image_d
 			dev_dict['AzRefObj_OneSideActualAz'] = one_side_actual_az
 			side_count = 2
 		else:
-			sides_by_shape = {'rectangle': 4, 'square': 4, 'line': 2, 'triangle': 3, 'pentagon': 5}
+			sides_by_shape = {**awimlib.AZIMUTH_REFERENCE_SIDES, 'square': 4}
 			if shape not in sides_by_shape:
 				raise ValueError(f'Unsupported azimuth reference shape: {shape!r}.')
 			side_count = sides_by_shape[shape]
