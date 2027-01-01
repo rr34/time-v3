@@ -4,7 +4,12 @@ interface ClockInstallPrompt extends Event {
   prompt(): Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-export const sceneExportParam = "sceneExport";
+const sceneExportParam = "sceneexport";
+const legacySceneExportParam = "sceneExport";
+
+export function isSceneExportEnabled(params: URLSearchParams) {
+  return (params.get(sceneExportParam) ?? params.get(legacySceneExportParam)) === "1";
+}
 
 export function clockAppPath(clock: string | null) {
   return clock ? `/clock-app/clock-${encodeURIComponent(clock)}/` : "/clock-app/home/";
@@ -13,6 +18,7 @@ export function clockAppPath(clock: string | null) {
 export function clockShareUrl(href: string) {
   const url = new URL(href);
   if (url.searchParams.has(sceneExportParam)) url.searchParams.delete(sceneExportParam);
+  if (url.searchParams.has(legacySceneExportParam)) url.searchParams.delete(legacySceneExportParam);
   const legacyLauncher = url.pathname === clockAppPath(null) && !url.searchParams.has("clock");
   if (url.pathname.startsWith("/clock-app/") && !legacyLauncher) url.pathname = "/";
   return url.href;

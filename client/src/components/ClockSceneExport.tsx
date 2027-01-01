@@ -85,6 +85,13 @@ function captureScene({ sunTimes, addHours, ...source }: SceneSource, gallery: H
   };
 }
 
+function encodePassphrase(passphrase: string) {
+  const bytes = new TextEncoder().encode(passphrase);
+  const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+  const encoded = btoa(binary).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+  return `passphrase.${encoded}`;
+}
+
 export default function ClockSceneExport({ getSource, gallery, ready }: ClockSceneExportProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const action = useRef<HTMLButtonElement>(null);
@@ -104,7 +111,7 @@ export default function ClockSceneExport({ getSource, gallery, ready }: ClockSce
     try {
       const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/v1/clock-scenes`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${encodePassphrase(key)}` },
         body: JSON.stringify(capture.current),
       });
       const result = await response.json();
@@ -140,7 +147,7 @@ export default function ClockSceneExport({ getSource, gallery, ready }: ClockSce
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void save(exportKey.trim());
+    void save(exportKey);
   }
 
   return (
@@ -157,7 +164,7 @@ export default function ClockSceneExport({ getSource, gallery, ready }: ClockSce
           <form onSubmit={submit}>
             <h2 id="clock-scene-export-title">Send scene to Agent</h2>
             <label>
-              Scene export key
+              Scene export passphrase
               <input type="password" required autoComplete="off" value={exportKey}
                 onChange={(event) => setExportKey(event.target.value)} disabled={busy} />
             </label>

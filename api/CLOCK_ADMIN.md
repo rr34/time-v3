@@ -106,14 +106,18 @@ The Clock API’s command-line image tool can replace an existing stored PNG.
 
 ## Clock scene exports
 
-Apply AWIM migration `0016` before enabling exports. Set a dedicated
-`CLOCK_SCENE_EXPORT_TOKEN` in the Time V3 API environment. Open a clock with
-`?clock=dublin&sceneExport=1`, wait for the standard Clock Gallery view to load,
-and choose **Clock options → Send scene to Agent**. The clock asks for the scene
-export key on the first successful save in that page. The key stays in memory
+Apply AWIM migration `0016` before enabling exports. Choose a private passphrase
+of at least 16 characters and set it as `CLOCK_SCENE_EXPORT_TOKEN` in the Time V3
+API environment. Spaces and punctuation are allowed. Quote the value when
+setting it in `api/.env`. Open a clock with
+`?clock=dublin&sceneexport=1`, wait for the standard Clock Gallery view to load,
+and choose **Clock options → Send scene to Agent**. Enter the same passphrase
+when asked. After the first successful save, it stays in memory
 for that page. The URL flag only controls menu visibility.
 
-The browser sends a bearer-authenticated POST to `/v1/clock-scenes`.
+The browser sends a bearer-authenticated POST to `/v1/clock-scenes` with
+`passphrase.` followed by the base64url-encoded UTF-8 passphrase as the bearer
+value. Existing alphanumeric tokens also work directly as bearer values.
 The successful response contains `{sceneId}`. Agent reads the library with
 its existing server-side clock admin credential.
 

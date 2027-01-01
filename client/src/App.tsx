@@ -12,7 +12,7 @@ import { hourMarkSolarSystemBodies, hourMarkStars } from "./components/clockScre
 import { useClockGalleryData } from "./utils/useClockGalleryData";
 import { DailyEventsObj, ImagesSet } from "./types/interfaces";
 import { useIntervalTimestamp } from "./utils/functions";
-import { clockAppPath, sceneExportParam, useClockInstall } from "./clockApp";
+import { clockAppPath, isSceneExportEnabled, useClockInstall } from "./clockApp";
 
 // The nightly sky cache uses 3-minute UTC steps. stepsPerSample is a stride on
 // that grid, and stepSeconds is playback time per sample in the gallery.
@@ -103,7 +103,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
   const RepeatLimitParam = searchParams.get("frameduration");
   const frameDurationParam = searchParams.get("frameduration");
   const addHoursParam = searchParams.get("addhours");
-  const showSceneExport = searchParams.get(sceneExportParam) === "1";
+  const showSceneExport = isSceneExportEnabled(searchParams);
   
   const installPath = clockAppPath(groupSlug);
   const isInstallPage = pathname === installPath;

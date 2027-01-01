@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseClockScene } from "./clock-scenes.js";
+import { createClockSceneExportRouter, parseClockScene } from "./clock-scenes.js";
 
 const iso = (ms) => new Date(ms).toISOString();
 const reference = Date.parse("2026-12-31T12:00:00.000Z");
@@ -56,4 +56,34 @@ test("keeps version 1 captures from older clock pages readable", () => {
   assert.equal(legacy.schemaVersion, 1);
   assert.equal(legacy.industrialMomentUtc, oneHourMoments[10]);
   assert.throws(() => parseClockScene(capture(sixHourMoments, 31 * (2 / 3))), /industrial moment/);
+});
+
+function scenePostStatus(token, bearer) {
+  const router = createClockSceneExportRouter({ token });
+  return new Promise((resolve, reject) => {
+    const req = {
+      method: "POST", url: "/", headers: {}, body: {},
+      get: () => `Bearer ${bearer}`,
+    };
+    const res = {
+      set() { return this; },
+      status(code) { this.code = code; return this; },
+      json() { resolve(this.code); },
+    };
+    router.handle(req, res, (error) => reject(error ?? new Error("Scene route did not respond.")));
+  });
+}
+
+test("accepts a typed passphrase with spaces, punctuation, and Unicode", async () => {
+  const passphrase = "Lanterns at dusk #café!";
+  const encode = (value) => `passphrase.${Buffer.from(value).toString("base64url")}`;
+  // An empty scene returns 400 only after passing authentication.
+  assert.equal(await scenePostStatus(passphrase, encode(passphrase)), 400);
+  assert.equal(await scenePostStatus(passphrase, encode(`${passphrase} `)), 401);
+  assert.equal(await scenePostStatus("", encode(passphrase)), 503);
+});
+
+test("continues to accept legacy bearer tokens", async () => {
+  const token = "A".repeat(48);
+  assert.equal(await scenePostStatus(token, token), 400);
 });

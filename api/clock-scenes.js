@@ -6,7 +6,7 @@ import { describeClockImage } from "./clock-images.js";
 
 const composition = { width: 1080, height: 1350, fps: 30, dissolveFrames: 9 };
 const sunEventKinds = ["sunrise", "high noon", "sunset", "midnight"];
-const tokenPattern = /^[A-Za-z0-9]{48,128}$/u;
+const legacyTokenPattern = /^[A-Za-z0-9]{48,128}$/u;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const clockSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const photoAssets = new URL("../client/src/assets/", import.meta.url);
@@ -106,14 +106,18 @@ const route = (handler) => (req, res, next) => handler(req, res).catch(next);
 
 export function createClockSceneExportRouter({ token, mediaBaseUrl }) {
   const router = express.Router();
-  const credential = tokenPattern.test(token ?? "") ? Buffer.from(token) : null;
+  const credentials = [];
+  if (typeof token === "string" && [...token.trim()].length >= 16) {
+    const bytes = Buffer.from(token);
+    credentials.push(Buffer.from(`passphrase.${bytes.toString("base64url")}`));
+    if (legacyTokenPattern.test(token)) credentials.push(bytes);
+  }
 
   function authorize(req, res, next) {
     res.set("Cache-Control", "no-store");
-    if (!credential) return res.status(503).json({ error: "Scene export is disabled." });
-    const provided = /^Bearer (.+)$/iu.exec(req.get("Authorization") ?? "")?.[1];
-    if (provided?.length !== credential.length || !tokenPattern.test(provided)
-      || !timingSafeEqual(Buffer.from(provided), credential)) {
+    if (!credentials.length) return res.status(503).json({ error: "Scene export is disabled." });
+    const provided = Buffer.from(/^Bearer (.+)$/iu.exec(req.get("Authorization") ?? "")?.[1] ?? "");
+    if (!credentials.some((credential) => provided.length === credential.length && timingSafeEqual(provided, credential))) {
       return res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Scene export key required." });
     }
     next();
