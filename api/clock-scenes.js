@@ -15,10 +15,11 @@ const stylesFile = new URL("../client/src/components/ClockStrings.css", import.m
 // Limit saved SVGs to the elements and attributes drawn by ClockScreenSmooth.
 const svgAttributes = new Map(Object.entries({
   rect: ["x", "y", "width", "height", "fill"],
-  g: ["transform"],
+  g: ["transform", "aria-label", "pointer-events", "color", "fill", "font-size"],
   path: ["id", "d", "fill", "stroke", "transform"],
   circle: ["r", "fill", "stroke"],
-  text: ["class", "fill", "font-size", "text-anchor", "dominant-baseline", "transform",
+  line: ["x1", "y1", "x2", "y2", "stroke", "stroke-width", "stroke-linecap"],
+  text: ["x", "y", "class", "fill", "font-size", "text-anchor", "dominant-baseline", "transform",
     "stroke", "stroke-width", "stroke-linejoin", "paint-order"],
   animate: ["attributeName", "values", "dur", "repeatCount", "calcMode", "begin"],
   animateMotion: ["dur", "repeatCount", "rotate"],
@@ -40,7 +41,7 @@ function svgNode({ tag, attributes, children, text } = {}, depth = 0) {
       || /[\u0000-\u001f\u007f]/u.test(value)
       || ((name === "id" || name === "href") && !(name === "id" ? /^motionPath-\d+$/u : /^#motionPath-\d+$/u).test(value))
       || (name === "attributeName" && !["fill", "opacity"].includes(value))
-      || (["fill", "stroke", "values"].includes(name) && !/^[a-z#0-9., ();%-]*$/iu.test(value))
+      || (["color", "fill", "stroke", "values"].includes(name) && !/^[a-z#0-9., ();%-]*$/iu.test(value))
       || /url\s*\(/iu.test(value)) {
       throw new Error("Invalid sky attribute.");
     }

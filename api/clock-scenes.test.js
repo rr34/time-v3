@@ -51,6 +51,29 @@ test("uses Sun events around the industrial moment independently of the sky wind
   assert.throws(() => parseClockScene({ ...source, moments: reversed, industrialMomentUtc }), /sky sweep/);
 });
 
+test("preserves the static celestial hour-mark layer in the animated sky SVG", () => {
+  const source = capture(sixHourMoments, 31 * (2 / 3));
+  const node = (tag, attributes, children = [], text = "") => ({ tag, attributes: Object.entries(attributes), children, text });
+  const tick = node("line", { x1: "80", y1: "110", x2: "96", y2: "150",
+    stroke: "currentColor", "stroke-width": "8", "stroke-linecap": "round" });
+  const label = node("text", { x: "100", y: "160", "text-anchor": "middle", "dominant-baseline": "middle",
+    stroke: "black", "stroke-width": "10", "stroke-linejoin": "round", "paint-order": "stroke" }, [], "08:00");
+  source.skyElements.push(node("g", { "aria-label": "Celestial hour marks" }, [
+    node("g", { "aria-label": "Sun", "pointer-events": "none", color: "#ffd099", fill: "currentColor", "font-size": "72" }, [
+      node("g", {}, [tick, label]),
+    ]),
+  ]));
+
+  const saved = parseClockScene({ ...source, industrialMomentUtc });
+  assert.match(saved.sky.svg, /<animate .*<g aria-label="Celestial hour marks">/);
+  assert.match(saved.sky.svg, /<g aria-label="Sun" pointer-events="none" color="#ffd099" fill="currentColor" font-size="72">/);
+  assert.match(saved.sky.svg, /<line x1="80" y1="110" x2="96" y2="150" stroke="currentColor" stroke-width="8" stroke-linecap="round"><\/line>/);
+  assert.match(saved.sky.svg, /<text x="100" y="160" .*?>08:00<\/text>/);
+
+  tick.attributes.push(["onclick", "alert(1)"]);
+  assert.throws(() => parseClockScene({ ...source, industrialMomentUtc }), /Invalid sky attribute/);
+});
+
 test("keeps version 1 captures from older clock pages readable", () => {
   const legacy = parseClockScene(capture(oneHourMoments, 21));
   assert.equal(legacy.schemaVersion, 1);

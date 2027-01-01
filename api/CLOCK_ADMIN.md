@@ -134,7 +134,7 @@ its existing server-side clock admin credential.
 | `industrialMomentUtc` | The time the clock strings were showing when the scene was captured, including any clock time offset. Use as off-screen publishing metadata and as the starting instant for the Sun readout. |
 | `scene.composition` | Width 1080, height 1350, 30 fps, and a 9-frame dissolve. |
 | `scene.photo` | Content-addressed `imageUrl`, native overlay coordinate `width` and `height`, and `imageOpacity` for foreground compositing. |
-| `scene.sky` | Inline SVG in `svg`, the original playback cycle length in `durationSeconds`, and the selected gallery sweep’s ordered UTC samples in `moments`. Read the first and last samples for the sky window. |
+| `scene.sky` | Inline SVG in `svg`, the original playback cycle length in `durationSeconds`, and the selected gallery sweep’s ordered UTC samples in `moments`. Read the first and last samples for the sky window. Any celestial hour marks visible at capture are saved as a static group inside the same SVG. |
 | `scene.clockStrings` | `location`, date `locale`, `timeZone`, and `dateFormat`, ordered `sunEvents` with `kind` and `atUtc`, and the clock’s `css` with its numeric font embedded. |
 
 The gallery currently exports either a one-hour sweep with 21 samples or a
@@ -144,7 +144,8 @@ The API also returns `centerAtUtc` as a compatibility alias for
 original one-hour midpoint.
 
 Use one fixed crop in source-image coordinates. Put the SVG behind the photo at
-the same scale and apply the crop to both together. Mount the SVG inline and
+the same scale and apply the crop to both together, keeping the celestial hour
+marks in the SVG. Mount the SVG inline and
 pause its SMIL animations. For a normalized sweep progress from 0 to 1, seek
 with `svg.setCurrentTime(progress * durationSeconds)`. For the final frame,
 seek just before the cycle boundary to keep the last sky state visible.
