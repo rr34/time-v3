@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent } from "react";
+import { captureClockStrings } from "./ClockStrings";
+import type { DailyEventsObj } from "../types/interfaces";
 import { clockStringsTimestamp } from "../utils/functions";
 
 interface SkyElement {
@@ -38,14 +40,15 @@ interface SceneSource {
   imageUrl: string;
   moments: string[];
   location: string;
-  sunTimes: number[];
+  dailyEvents: DailyEventsObj;
   addHours: number;
 }
 
-interface SceneCapture extends Omit<SceneSource, "sunTimes" | "addHours"> {
+interface SceneCapture extends Omit<SceneSource, "dailyEvents" | "addHours"> {
   requestId: string;
   industrialMomentUtc: string;
   sunTimes: string[];
+  clockStringsText: string;
   width: number;
   height: number;
   durationSeconds: number;
@@ -59,7 +62,8 @@ interface ClockSceneExportProps {
   ready: boolean;
 }
 
-function captureScene({ sunTimes, addHours, ...source }: SceneSource, gallery: HTMLElement | null): SceneCapture {
+function captureScene({ dailyEvents, addHours, ...source }: SceneSource, gallery: HTMLElement | null): SceneCapture {
+  const sunTimes = dailyEvents.sundaily;
   const industrialMoment = clockStringsTimestamp(Date.now(), addHours);
   const overlay = gallery?.querySelector<SVGSVGElement>(".clock-gallery .celestial-overlay");
   const image = gallery?.querySelector<HTMLImageElement>(".clock-gallery .clock-image");
@@ -76,6 +80,7 @@ function captureScene({ sunTimes, addHours, ...source }: SceneSource, gallery: H
     ...source,
     requestId: crypto.randomUUID(),
     industrialMomentUtc: new Date(industrialMoment).toISOString(),
+    clockStringsText: captureClockStrings(dailyEvents, industrialMoment, source.location),
     sunTimes: sunTimes.map((time) => new Date(time).toISOString()),
     width,
     height,

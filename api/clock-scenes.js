@@ -57,7 +57,7 @@ const isIsoTimestamp = (value) => typeof value === "string" && value.length === 
 
 export function parseClockScene(body) {
   const { requestId, clock, groupId, photoId, imageUrl, width, height, imageOpacity,
-    skyElements, durationSeconds, moments, industrialMomentUtc, location, sunTimes } = body ?? {};
+    skyElements, durationSeconds, moments, industrialMomentUtc, location, sunTimes, clockStringsText } = body ?? {};
   if (typeof requestId !== "string" || !uuidPattern.test(requestId)
     || (clock != null ? typeof clock !== "string" || clock.length > 100 || !clockSlugPattern.test(clock) : !validId(groupId))
     || !validId(photoId) || typeof imageUrl !== "string"
@@ -69,6 +69,7 @@ export function parseClockScene(body) {
     || !Array.isArray(skyElements) || skyElements[0]?.tag !== "rect"
     || skyElements[0]?.children?.[0]?.attributes?.find(([name]) => name === "dur")?.[1] !== `${durationSeconds}s`
     || typeof location !== "string" || !location.trim() || location.length > 256
+    || (clockStringsText !== undefined && (typeof clockStringsText !== "string" || !clockStringsText.trim() || clockStringsText.length > 8000))
     || !Array.isArray(sunTimes) || sunTimes.length < 5 || sunTimes.length > 32
     || !sunTimes.every((time, i) => isIsoTimestamp(time) && (i === 0 || time > sunTimes[i - 1]))) {
     throw new Error("A photo, its sky sweep, and matching Sun clock strings are required.");
@@ -87,6 +88,7 @@ export function parseClockScene(body) {
     photo: { width, height, imageOpacity },
     clockStrings: {
       location: location.trim(),
+      ...(clockStringsText !== undefined && { text: clockStringsText }),
       locale: "en-GB",
       timeZone: "US/Eastern",
       dateFormat: { weekday: "long", day: "numeric", month: "long", year: "numeric" },

@@ -343,7 +343,7 @@ function ClockView({ groupSlug, groupId, tagFilters }: ClockViewProps) {
     && activePhoto?.imageUrl && townSquare?.name && dailyEvents?.locationKey === locationKey && dailyEvents.data
     ? {
       clock: groupSlug, groupId, photoId: activePhoto.photoId, imageUrl: activePhoto.imageUrl,
-      moments: loadedMoments, location: townSquare.name, sunTimes: dailyEvents.data.sundaily, addHours,
+      moments: loadedMoments, location: townSquare.name, dailyEvents: dailyEvents.data, addHours,
     }
     : null;
 

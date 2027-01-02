@@ -135,7 +135,7 @@ its existing server-side clock admin credential.
 | `scene.composition` | Width 1080, height 1350, 30 fps, and a 9-frame dissolve. |
 | `scene.photo` | Content-addressed `imageUrl`, native overlay coordinate `width` and `height`, and `imageOpacity` for foreground compositing. |
 | `scene.sky` | Inline SVG in `svg`, the original playback cycle length in `durationSeconds`, and the selected gallery sweep’s ordered UTC samples in `moments`. Read the first and last samples for the sky window. Any celestial hour marks visible at capture are saved as a static group inside the same SVG. |
-| `scene.clockStrings` | `location`, date `locale`, `timeZone`, and `dateFormat`, ordered `sunEvents` with `kind` and `atUtc`, and the clock’s `css` with its numeric font embedded. |
+| `scene.clockStrings` | `location`, date `locale`, `timeZone`, and `dateFormat`, ordered `sunEvents` with `kind` and `atUtc`, the clock’s `css` with its numeric font embedded, and optional `text` with the complete plain-text Sun and Moon readout at `industrialMomentUtc`. New captures include the text. |
 
 The gallery currently exports either a one-hour sweep with 21 samples or a
 six-hour sweep with 31 samples. The sky window follows the gallery preset.

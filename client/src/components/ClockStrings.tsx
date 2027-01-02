@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isValidElement, useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { clockStringsTimestamp, formatIndustrialDate, msToTime, useIntervalTimestamp } from "../utils/functions";
@@ -99,22 +99,12 @@ interface ClockStringsProps {
   locationName?: string | null;
 }
 
-const ClockStrings = ({ deo, addHours, locationName }: ClockStringsProps) => {
-  const [searchParams] = useSearchParams();
-  const debug = searchParams.get("debug") === "1";
-  const nowSecond = clockStringsTimestamp(useIntervalTimestamp(1000), addHours);
-  const [sunIndex, setSunIndex] = useState(0);
-  const [moonIndex, setMoonIndex] = useState(0);
-  const [detailIndex, setDetailIndex] = useState(0);
-  useEffect(() => {
-    if (deo.sundaily.length > 0 && deo.sundaily[0] !== 0) {
-      setSunIndex(deo.sundaily.findIndex((date) => nowSecond < date)); // sets sunIndex to the index of the next event to occur
-      setMoonIndex(deo.moondaily.findIndex((date) => nowSecond < date)); // sets moonIndex to the index of the next event to occur
-      setDetailIndex(deo.momentsarrayDetails.findIndex((date) => nowSecond < date)); // sets detailIndex to the index of the next timestamp
-    }
-  }, [nowSecond, deo.sundaily, deo.moondaily, deo.momentsarrayDetails]);
-
-
+function clockReadout(deo: DailyEventsObj, nowSecond: number, locationName?: string | null) {
+  const available = deo.sundaily.length > 0 && deo.sundaily[0] !== 0;
+  const next = (dates: number[]) => available ? dates.findIndex((date) => nowSecond < date) : 0;
+  const sunIndex = next(deo.sundaily);
+  const moonIndex = next(deo.moondaily);
+  const detailIndex = next(deo.momentsarrayDetails);
   const sun = deo.sunmoonDetails?.sun;
   const moon = deo.sunmoonDetails?.moon;
   const sunArtifaes = sun?.artifaes;
@@ -230,6 +220,39 @@ const ClockStrings = ({ deo, addHours, locationName }: ClockStringsProps) => {
     </>;
   }
 
+  return { sun, moon, sunArtifaes, detailIndex, contextLine, sunEvents, dayNightLength, moonEvents, moonPhase };
+}
+
+function readoutText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(readoutText).join("");
+  if (!isValidElement<ClockValueProps & { children?: ReactNode }>(node)) return "";
+  if (node.type === ClockValue) {
+    const { value, degrees } = node.props;
+    return value == null ? "—" : String(value).replace(/^-/, "−") + (degrees ? "°" : "");
+  }
+  return readoutText(node.props.children);
+}
+
+export function captureClockStrings(deo: DailyEventsObj, moment: number, location: string) {
+  const { sun, moon, sunArtifaes, detailIndex, contextLine, sunEvents, dayNightLength, moonEvents, moonPhase } = clockReadout(deo, moment, location);
+  return [
+    "Sun", contextLine,
+    readoutText(<>Azimuth <ClockValue value={sun?.azimuths?.[detailIndex]} degrees /> · Artifae <ClockValue value={sunArtifaes?.[detailIndex]} degrees /> · Distance <ClockValue value={formatDistance(sun?.distances?.[detailIndex])} /></>),
+    readoutText(sunEvents), readoutText(dayNightLength),
+    "Moon",
+    readoutText(<>Azimuth <ClockValue value={moon?.azimuths?.[detailIndex]} degrees /> · Artifae <ClockValue value={moon?.artifaes?.[detailIndex]} degrees /> · Distance <ClockValue value={formatDistance(moon?.distances?.[detailIndex])} /></>),
+    readoutText(moonEvents),
+    readoutText(<>Moon phase angle: <ClockValue value={moon?.moonphaseangles?.[detailIndex]} degrees /></>),
+    readoutText(moonPhase),
+  ].filter(Boolean).join("\n");
+}
+
+const ClockStrings = ({ deo, addHours, locationName }: ClockStringsProps) => {
+  const [searchParams] = useSearchParams();
+  const debug = searchParams.get("debug") === "1";
+  const nowSecond = clockStringsTimestamp(useIntervalTimestamp(1000), addHours);
+  const { sun, moon, sunArtifaes, detailIndex, contextLine, sunEvents, dayNightLength, moonEvents, moonPhase } = clockReadout(deo, nowSecond, locationName);
   return (
     <div className="clock-strings">
       <div className="clock-strings-content">
